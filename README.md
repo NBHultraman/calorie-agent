@@ -66,6 +66,11 @@ Tell it:
 Grok's mobile and desktop apps talk to the same Grok with the same computer,
 so the log is the same on both. Updates: ask it to `git pull`.
 
+Grok's computer can occasionally be reset, which wipes the log. AGENTS.md
+has it back up weekly to Google Drive or OneDrive when connected, otherwise
+to a file sent to you. Grok can also connect to a hosted server through a
+public HTTPS URL instead (see [MCP server](#mcp-server)).
+
 ### Meta Muse
 
 Muse runs on its own Linux cloud computer, so the same message as for Grok

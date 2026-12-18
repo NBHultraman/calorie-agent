@@ -1,6 +1,6 @@
 import csv
 import io
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -556,3 +556,21 @@ def test_notes_in_review_and_daily_csv_round_trip(t, clock):
     restored = t2.log_note("list", start="2026-12-10", end="2026-12-16")["data"]["notes"]
     assert restored[0]["tags"] == ["high_sodium", "alcohol"] and restored[0]["text"] == "salty ramen, 2 beers"
     assert t2.import_csv(csv_text)["data"]["imported_notes"] == 0      # no duplicates
+
+
+def test_past_day_without_time_allows_second_identical_snack(t, clock):
+    bar = [{"name": "protein bar", "kcal": 200}]
+    t.log_meal("snack", bar, eaten_at="2026-12-14")
+    with pytest.raises(ValueError, match="duplicate"):          # re-sent right away
+        t.log_meal("snack", bar, eaten_at="2026-12-14")
+    clock.now += timedelta(hours=2)                             # user adds a second one later
+    t.log_meal("snack", bar, eaten_at="2026-12-14")
+    assert t.get_status(date_="2026-12-14")["data"]["raw"]["kcal"] == 400
+
+
+def test_import_padded_column_by_name(t):
+    d = t.import_csv("date,meal,item,logged_kcal_plus10pct\n2026-12-15,lunch,bowl,1100\n")["data"]
+    assert d["calorie_column"] == "kcal_padded" and d["margin_included"] is True
+    assert t.get_status(date_="2026-12-15")["data"]["kcal_counted"] == 1100.0
+    d = t.import_csv("date,meal,item,kcal_before_margin\n2026-12-16,lunch,bowl,1000\n")["data"]
+    assert d["calorie_column"] == "kcal_base"

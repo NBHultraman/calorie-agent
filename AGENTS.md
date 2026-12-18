@@ -255,10 +255,23 @@ python3 -m calorie_agent export_csv '{"start": "2000-01-01"}' --out calorie-log.
 python3 -m calorie_agent export_csv '{"start": "2000-01-01", "kind": "daily"}' --out calorie-daily.csv
 ```
 
-Send both files to the user and tell them to keep them: `calorie-log.csv`
-has the meals, `calorie-daily.csv` the daily totals, weigh-ins and activity.
-If your computer is reset, reinstall (step 1), run setup again, and import
-both files with `import_csv --file ...`.
+`calorie-log.csv` has the meals; `calorie-daily.csv` has the daily totals,
+weigh-ins, activity and notes. A backup on your own computer does not count:
+a reset wipes it together with the data. Put the files somewhere the user
+controls:
+
+1. **Cloud drive (preferred).** If you have Google Drive or OneDrive
+   connected, upload both files to a folder named `Calorie Agent Backups`,
+   replacing last week's copies. The user can open them any time, and they
+   survive a reset. Ask once before the first upload; after that, do it
+   weekly without asking. (iCloud: few agents can reach it, so Apple users
+   can use Google Drive or OneDrive, or the fallback below.)
+2. **Fallback.** If no cloud drive is connected, send both files to the user
+   in chat and tell them to keep them.
+
+Say in one line where the backup went. If your computer is reset, reinstall
+(step 1), run setup again (quick setup is enough), and import both files
+with `import_csv --file ...`.
 
 ## 9. Check the install
 

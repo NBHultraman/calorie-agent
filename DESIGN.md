@@ -229,6 +229,15 @@ budget. The agent offers possible causes, never diagnoses.
   activity), the weight trend and observed maintenance when available, and
   at most one suggestion from 3.2.
 
+### 5.6a Backups
+
+An agent's own computer can be reset, so a backup must live somewhere the
+user controls. Weekly, after the review, the agent exports both CSVs. If a
+cloud drive (Google Drive or OneDrive) is connected, it uploads them to
+`Calorie Agent Backups`; otherwise it sends the files in chat. `export_csv`
+and `import_csv` are the only backup format, so restoring works the same
+from either place.
+
 ### 5.7 Data and charts
 
 - **CSV export only.** `export_csv` returns entries for a date range.

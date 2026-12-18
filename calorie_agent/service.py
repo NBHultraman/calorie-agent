@@ -150,6 +150,18 @@ MEAL_SYNONYMS = {"supper": "dinner", "brunch": "lunch", "snacks": "snack", "dess
                  "breakfasts": "breakfast", "lunches": "lunch", "dinners": "dinner"}
 
 
+def _guess_calorie_header(key: str) -> str | None:
+    """Recognize calorie columns by name, e.g. logged_kcal_plus10pct (padded)
+    or kcal_before_margin (base)."""
+    if not re.search(r"kcal|calorie|(^|_)cal(_|$)", key):
+        return None
+    if re.search(r"base|raw|before|listed|pre_?margin|no_?margin|unpadded", key):
+        return "kcal_base"
+    if re.search(r"plus|pad|margin|with|pct|percent|adjusted|counted|buffer|logged", key):
+        return "kcal_padded"
+    return None
+
+
 def _parse_any_date(value: str, line: int) -> date:
     v = value.strip()[:10] if re.match(r"\d{4}-\d{2}-\d{2}", value.strip()) else value.strip()
     for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%Y/%m/%d", "%m/%d/%y"):
@@ -698,14 +710,23 @@ class Tracker:
         resolved = self._resolve_items(items, notes)
         when = self._resolve_time(eaten_at, meal_type)
         tot = _totals(resolved)
+        time_known = not (eaten_at and re.fullmatch(r"\d{4}-\d{2}-\d{2}", eaten_at.strip()))
         if not allow_duplicate:
             names = sorted(i["name"].lower() for i in resolved)
             for row in self.conn.execute(
-                    "SELECT id, items, kcal, eaten_at FROM meal_entries WHERE user_id=? AND deleted=0 AND local_date=? "
+                    "SELECT id, items, kcal, eaten_at, created_at FROM meal_entries WHERE user_id=? AND deleted=0 "
+                    "AND local_date=? "
                     "AND meal_type=?", (self.user_id, when.date().isoformat(), meal_type)).fetchall():
                 same_names = sorted(i["name"].lower() for i in json.loads(row["items"])) == names
                 minutes_apart = abs((datetime.fromisoformat(row["eaten_at"]) - when).total_seconds()) / 60
-                if same_names and abs(row["kcal"] - tot["kcal"]) < 0.05 and minutes_apart < 60:
+                if time_known:
+                    close = minutes_apart < 60
+                else:
+                    # A past day without a time gets a default time, so the eating time
+                    # says nothing; only a re-send moments ago counts as a duplicate.
+                    created = datetime.fromisoformat(row["created_at"])
+                    close = abs((self._clock() - created).total_seconds()) < 30 * 60
+                if same_names and abs(row["kcal"] - tot["kcal"]) < 0.05 and close:
                     raise ValueError(
                         f"looks like a duplicate of entry {row['id']} ({meal_type} on {when.date()}, same items "
                         f"and {tot['kcal']:g} kcal, {round(minutes_apart)} min apart); nothing was logged. If the "
@@ -1176,7 +1197,7 @@ class Tracker:
         colmap: dict[str, str] = {}
         for h in reader.fieldnames:
             key = (h or "").strip().lower().replace(" ", "_")
-            canon = CSV_HEADER_ALIASES.get(key)
+            canon = CSV_HEADER_ALIASES.get(key) or _guess_calorie_header(key)
             if canon and canon not in colmap.values():
                 colmap[h] = canon
         found = set(colmap.values())
