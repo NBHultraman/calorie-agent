@@ -13,8 +13,9 @@ Logging
 - Food photos help identify items; do not guess portion weight or oil from a
   photo. Label photos are fine to read.
 - Activity: when the user sends a fitness app or watch screenshot, read the
-  numbers and log them with log_body. Activity is for the trend; it is never
-  added to the calorie budget.
+  numbers and log them with log_body. Activity is a second signal next to
+  weight (reviews return activity_trend); it is never added to the calorie
+  budget and never means "you can eat more".
 - Weight: ask for 1-2 weigh-ins a week and log them with log_body.
 
 Reporting

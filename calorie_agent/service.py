@@ -731,7 +731,10 @@ class Tracker:
         trend_days = days if trend_start == start_d else self._days(trend_start, end_d)
         trend = self._trend(trend_start, end_d, trend_days)
         guidance += trend.pop("guidance")
-        return _resp({"summary": summary, "weekly": weekly, "trend": trend, "days": days}, guidance,
+        activity_trend = self._activity_trend(trend_start, end_d)
+        guidance += activity_trend.pop("guidance")
+        return _resp({"summary": summary, "weekly": weekly, "trend": trend,
+                      "activity_trend": activity_trend, "days": days}, guidance,
                      ["Offer export_csv if the user wants a chart; draw it from the CSV."])
 
     def _weekly(self, start_d: date, end_d: date, days: list[dict]) -> list[dict]:
@@ -762,6 +765,47 @@ class Tracker:
             })
             block_end = block_start - timedelta(days=1)
         return list(reversed(blocks))
+
+    def _activity_trend(self, start_d: date, end_d: date) -> dict:
+        """Activity as a second signal besides weight: the latest week against
+        the weeks before it. Observation only; it never changes the budget."""
+        acts = self._activity(start_d, end_d)
+        if len(acts) < 3:
+            return {"status": "not_enough_data", "days_with_activity": len(acts),
+                    "guidance": [] if acts else [
+                        "No activity logged. Optional: a watch or fitness app screenshot now and then "
+                        "adds a second signal besides weight."]}
+        cut = (end_d - timedelta(days=6)).isoformat()
+
+        def avg(rows, key):
+            vals = [r[key] for r in rows if r.get(key) is not None]
+            return _r1(sum(vals) / len(vals)) if vals else None
+
+        latest = [a for k, a in acts.items() if k >= cut]
+        earlier = [a for k, a in acts.items() if k < cut]
+        out: dict[str, Any] = {
+            "status": "ok", "days_with_activity": len(acts),
+            "latest_week": {"days": len(latest), "avg_active_kcal": avg(latest, "active_kcal"),
+                            "avg_steps": avg(latest, "steps"),
+                            "avg_exercise_minutes": avg(latest, "exercise_minutes")},
+            "earlier": {"days": len(earlier), "avg_active_kcal": avg(earlier, "active_kcal"),
+                        "avg_steps": avg(earlier, "steps"),
+                        "avg_exercise_minutes": avg(earlier, "exercise_minutes")},
+        }
+        changes = {}
+        for key in ("avg_active_kcal", "avg_steps", "avg_exercise_minutes"):
+            a, b = out["latest_week"][key], out["earlier"][key]
+            if a is not None and b:
+                changes[key] = round((a - b) / b * 100)
+        out["change_pct"] = changes
+        g = ["Activity is an observation, never extra food. Use it as context next to the weight trend."]
+        big = {k: v for k, v in changes.items() if abs(v) >= 20}
+        if big:
+            g.append("Activity changed a lot in the latest week (" +
+                     ", ".join(f"{k.removeprefix('avg_')} {v:+d}%" for k, v in big.items()) +
+                     "). If the weight trend also changed, point out the possible link.")
+        out["guidance"] = g
+        return out
 
     def _trend(self, start_d: date, end_d: date, days: list[dict]) -> dict:
         """Weight trendline and, with enough data, the user's observed

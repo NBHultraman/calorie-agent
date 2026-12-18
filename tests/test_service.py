@@ -333,3 +333,28 @@ def test_daily_csv_round_trips_body_data(clock, t):
     assert other.import_csv(daily)["data"]["skipped_duplicates"] == 1
     st = other.get_status(date_="2026-12-15")["data"]
     assert st["weight_kg"] == 88.4 and st["activity"]["steps"] == 8000
+
+
+def test_activity_trend_is_observation_only(clock, t):
+    from datetime import date, timedelta
+    d0 = date(2026, 11, 26)
+    for i in range(21):   # 2 weeks at ~10k steps, then a week at ~5k
+        ds = (d0 + timedelta(days=i)).isoformat()
+        low = ds > "2026-12-09"
+        t.log_body(ds, active_kcal=300 if low else 600, steps=5000 if low else 10000)
+    t.log_meal("lunch", [{"name": "x", "kcal": 1000}], eaten_at="2026-12-16")
+    out = t.get_status(start="2026-12-10", end="2026-12-16")
+    at = out["data"]["activity_trend"]
+    assert at["latest_week"]["avg_steps"] == 5000 and at["earlier"]["avg_steps"] == 10000
+    assert at["change_pct"]["avg_steps"] == -50
+    assert any("never extra food" in g for g in out["guidance"])
+    assert any("steps -50%" in g for g in out["guidance"])
+    # the calorie budget ignores activity completely
+    day = t.get_status(date_="2026-12-16")["data"]
+    assert day["kcal_left"] == 1950 - 1100 and day["target"]["kcal"] == 1950
+
+
+def test_no_activity_gives_optional_hint(t):
+    out = t.get_status(start="2026-12-10", end="2026-12-16")
+    assert out["data"]["activity_trend"]["status"] == "not_enough_data"
+    assert any("Optional" in g for g in out["guidance"])

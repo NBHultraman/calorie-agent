@@ -148,8 +148,11 @@ python3 -m calorie_agent log_body '{"active_kcal": 620, "steps": 9800, "exercise
   "workouts": ["upper body strength 50 min"]}'
 ```
 
-Activity is for the trend only; never add it to the calorie budget. Logging a
-newer screenshot for the same day replaces that day's numbers.
+Activity is an observation only: it never changes the calorie target or
+what is left today. Reviews return it as `activity_trend` (latest week
+against the weeks before), a second signal next to the weight trend, e.g.
+"steps dropped 40% this week and the weight trend flattened". Logging a newer
+screenshot for the same day replaces that day's numbers.
 
 Ask for 1-2 weigh-ins a week (morning, after the bathroom):
 

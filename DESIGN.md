@@ -172,8 +172,10 @@ left, then one clarifying question if needed.
   `log_body`.
 - **Later:** automatic sync if Apple opens an API, or for devices that
   already have one (Garmin, etc.). The data model does not change.
-- Activity calories are recorded but not added back to the daily budget by
-  default. The user can change this.
+- Activity is observation only: it is recorded but never added to the daily
+  budget. Reviews show an activity trend (latest week vs earlier weeks) as a
+  second signal next to the weight trend, so the agent can connect changes
+  in activity to changes in the trend.
 
 ### 5.5 Body check-ins, trendline and plateaus
 
