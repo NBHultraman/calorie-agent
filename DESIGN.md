@@ -158,6 +158,12 @@ Data sources, in priority order:
 3. Official restaurant nutrition
 4. Estimate, rounded up
 
+When the user doesn't know the calories, the agent estimates them. It
+doesn't refuse or send the user to look them up. It breaks the meal into
+components with typical portions, uses official or standard references,
+rounds up, and records the assumptions. A dish eaten often goes into the
+food library, so it is estimated once and reused consistently.
+
 Photos are welcome: of food, labels or the menu. A food photo helps the
 agent identify items, but portion and oil still come from the user's words
 or the round-up rule, not from guessing weight off a picture.
@@ -181,6 +187,16 @@ left, then one clarifying question if needed.
   budget. Reviews show an activity trend (latest week vs earlier weeks) as a
   second signal next to the weight trend, so the agent can connect changes
   in activity to changes in the trend.
+
+### 5.4a Notes
+
+The user can note anything worth remembering about a day: travel, illness,
+period, alcohol, a salty meal, poor sleep, stress, a new training block.
+Notes are stored in the log, not in the agent's memory, so they survive
+context limits and moving to another agent. Reviews return them next to the
+trend, so a jump can be explained later ("that was the flight and the
+ramen"). Like activity, notes are observation only and never change the
+budget. The agent offers possible causes, never diagnoses.
 
 ### 5.5 Body check-ins, trendline and plateaus
 
@@ -245,7 +261,7 @@ suggestions     user_id, created_at, pattern, text, dismissed(bool)
 Photos themselves are not stored in v1; only the agent's note. This keeps
 the server simple and avoids holding body photos.
 
-## 7. MCP tools (8)
+## 7. MCP tools (9)
 
 | Tool | Purpose |
 |---|---|
@@ -255,6 +271,7 @@ the server simple and avoids holding body photos.
 | `edit_entry` | Edit or delete any entry (meal, activity, check-in) |
 | `food_library` | Save, find, delete personal foods |
 | `log_body` | Log activity (from a screenshot) or a body check-in |
+| `log_note` | Notes about a day (travel, sick, period, alcohol...); shown in reviews |
 | `get_status` | Totals for today or a range, which meals are logged, review data |
 | `export_csv` | Export entries for a date range |
 

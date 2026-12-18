@@ -205,6 +205,23 @@ def build_server(tracker: Tracker) -> MCPServer:
                     exercise_minutes, workouts, source, note, measured_at)
 
     @mcp.tool()
+    def log_note(action: Literal["add", "list", "delete"] = "add", text: str | None = None,
+                 date: str | None = None, tags: list[str] | None = None, note_id: int | None = None,
+                 start: str | None = None, end: str | None = None) -> dict:
+        """Notes on things worth remembering about a day, in the user's words:
+        travel, illness, period, alcohol, a salty dinner, poor sleep, stress,
+        a new training block. Reviews show them next to the trend so weight
+        swings can be explained later. Observation only: never changes the
+        calorie budget. Save one when the user tells you something like this
+        (ask "want me to note that?" if unsure).
+
+        add: text (+ date YYYY-MM-DD, default today; optional short tags such
+        as travel, sick, period, alcohol, high_sodium, poor_sleep, stress,
+        training, eating_out). list: date, or start/end (default last 30
+        days), optional tags filter. delete: note_id."""
+        return _run(tracker.log_note, action, text, date, tags, note_id, start, end)
+
+    @mcp.tool()
     def get_status(date: str | None = None, start: str | None = None,
                    end: str | None = None) -> dict:
         """Totals and progress.

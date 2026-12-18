@@ -152,6 +152,7 @@ Phase 2.
 | `log_meal` | Log a meal (items with kcal and macros, or saved foods) and get today's totals |
 | `edit_entry` | Fix or delete a logged meal |
 | `food_library` | Save, find, delete home recipes and staples |
+| `log_note` | Notes about a day (travel, sick, period, alcohol, poor sleep...) shown in reviews; never change the budget |
 | `log_body` | Log a weigh-in and/or activity from a watch screenshot (observation only; never changes the calorie budget) |
 | `get_status` | Today, one day, or a date-range review |
 | `export_csv` | Item-level or daily CSV, any date range |

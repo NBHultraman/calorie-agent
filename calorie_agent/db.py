@@ -106,6 +106,18 @@ CREATE TABLE IF NOT EXISTS body_checkins (
 );
 
 CREATE INDEX IF NOT EXISTS idx_body_user_date ON body_checkins (user_id, local_date);
+
+CREATE TABLE IF NOT EXISTS notes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL,
+    local_date  TEXT NOT NULL,
+    text        TEXT NOT NULL,
+    tags        TEXT NOT NULL DEFAULT '[]',
+    created_at  TEXT NOT NULL,
+    deleted     INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_notes_user_date ON notes (user_id, local_date);
 """
 
 SCHEMA_PROFILES = """CREATE TABLE IF NOT EXISTS profiles (
@@ -181,7 +193,7 @@ def row_to_dict(row: sqlite3.Row | None) -> dict | None:
     if row is None:
         return None
     d = dict(row)
-    for key in ("items", "aliases", "reminders", "workouts"):
+    for key in ("items", "aliases", "reminders", "workouts", "tags"):
         if key in d and isinstance(d[key], str):
             d[key] = json.loads(d[key])
     return d

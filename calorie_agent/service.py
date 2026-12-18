@@ -170,6 +170,29 @@ def _normalize_meal(value: str) -> tuple[str, str | None]:
     return "snack", f"meal type {value!r} recorded as snack"
 
 
+NOTE_TAG_EXAMPLES = ("travel", "sick", "period", "alcohol", "high_sodium", "poor_sleep", "stress",
+                     "training", "eating_out", "medication")
+
+
+def _clean_tags(tags: list[str] | None) -> list[str]:
+    if tags is None:
+        return []
+    if isinstance(tags, str):
+        tags = [tags]
+    out = []
+    for t in tags:
+        t = re.sub(r"[^a-z0-9_]+", "_", str(t).strip().lower()).strip("_")
+        if not t:
+            continue
+        if len(t) > 24:
+            raise ValueError(f"tag {t!r} is too long (24 characters max)")
+        if t not in out:
+            out.append(t)
+    if len(out) > 6:
+        raise ValueError("at most 6 tags per note")
+    return out
+
+
 class Tracker:
     def __init__(self, conn: sqlite3.Connection, user_id: int = 1,
                  clock: Callable[[], datetime] | None = None):
@@ -812,6 +835,71 @@ class Tracker:
             (self.user_id, start.isoformat(), end.isoformat())).fetchall()
         return [dict(r) for r in rows]
 
+    # ------------------------------------------------------------------ notes
+
+    def log_note(self, action: str = "add", text: str | None = None, date_: str | None = None,
+                 tags: list[str] | None = None, note_id: int | None = None,
+                 start: str | None = None, end: str | None = None) -> dict:
+        """Notes on things worth remembering about a day: travel, illness,
+        period, alcohol, a salty dinner, poor sleep, a new training block.
+        They explain weight and appetite swings later. Observation only:
+        a note never changes the calorie budget."""
+        self._require_profile()
+        if action == "add":
+            text = (text or "").strip()
+            if not text:
+                raise ValueError("text is required")
+            if len(text) > 1000:
+                raise ValueError("keep a note under 1000 characters")
+            clean = _clean_tags(tags)
+            day = self._resolve_time(date_, "breakfast").date() if date_ else self._today()
+            dup = self.conn.execute(
+                "SELECT id FROM notes WHERE user_id=? AND deleted=0 AND local_date=? AND lower(text)=lower(?)",
+                (self.user_id, day.isoformat(), text)).fetchone()
+            if dup:
+                return _resp({"note": self._note(dup["id"]), "duplicate": True},
+                             ["That note already exists for this day; nothing added."])
+            with self.conn:
+                cur = self.conn.execute(
+                    "INSERT INTO notes (user_id, local_date, text, tags, created_at) VALUES (?,?,?,?,?)",
+                    (self.user_id, day.isoformat(), text, json.dumps(clean), self._clock().isoformat()))
+            return _resp({"note": self._note(cur.lastrowid)},
+                         ["Note saved. Confirm in one short line. Do not diagnose or give medical advice; "
+                          "a note never changes the calorie budget."])
+        if action == "list":
+            end_d = _parse_date(end) if end else (_parse_date(date_) if date_ else self._today())
+            start_d = _parse_date(start) if start else (end_d if date_ else end_d - timedelta(days=29))
+            if start_d > end_d:
+                raise ValueError("start must be on or before end")
+            notes = self._notes(start_d, end_d)
+            if tags:
+                want = set(_clean_tags(tags))
+                notes = [n for n in notes if want & set(n["tags"])]
+            return _resp({"start": start_d.isoformat(), "end": end_d.isoformat(), "notes": notes})
+        if action == "delete":
+            if note_id is None:
+                raise ValueError("note_id is required")
+            with self.conn:
+                cur = self.conn.execute("UPDATE notes SET deleted=1 WHERE id=? AND user_id=? AND deleted=0",
+                                        (int(note_id), self.user_id))
+            if not cur.rowcount:
+                raise ValueError(f"no note with id {note_id}")
+            return _resp({"deleted": int(note_id)})
+        raise ValueError("action must be add, list or delete")
+
+    def _note(self, note_id: int) -> dict:
+        r = row_to_dict(self.conn.execute("SELECT id, local_date, text, tags FROM notes WHERE id=?",
+                                          (note_id,)).fetchone())
+        return {"id": r["id"], "date": r["local_date"], "text": r["text"], "tags": r["tags"]}
+
+    def _notes(self, start: date, end: date) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT id, local_date, text, tags FROM notes WHERE user_id=? AND deleted=0 "
+            "AND local_date BETWEEN ? AND ? ORDER BY local_date, id",
+            (self.user_id, start.isoformat(), end.isoformat())).fetchall()
+        return [{"id": r["id"], "date": r["local_date"], "text": r["text"], "tags": json.loads(r["tags"])}
+                for r in rows]
+
     # ------------------------------------------------------------------ status
 
     def _entries(self, start: date, end: date) -> list[dict]:
@@ -869,6 +957,7 @@ class Tracker:
         day["meals_missing"] = self._missing_meals(day)
         day["reminders"] = self._prefs()["reminders"]
         day.update(self._body_for_day(_parse_date(day["date"])))
+        day["notes"] = self._notes(_parse_date(day["date"]), _parse_date(day["date"]))
         guidance = self._style_guidance()
         if not day["entries"]:
             guidance.append("Nothing logged for this day.")
@@ -933,8 +1022,13 @@ class Tracker:
         guidance += trend.pop("guidance")
         activity_trend = self._activity_trend(trend_start, end_d)
         guidance += activity_trend.pop("guidance")
+        notes = self._notes(start_d, end_d)
+        if notes:
+            guidance.append("The user left notes in this range. Use them to explain swings (salt, alcohol, "
+                            "travel, illness and the menstrual cycle move scale weight 1-2 kg for days) as "
+                            "possible causes, in the user's own words; do not claim certainty or diagnose.")
         return _resp({"summary": summary, "weekly": weekly, "trend": trend,
-                      "activity_trend": activity_trend, "days": days}, guidance,
+                      "activity_trend": activity_trend, "notes": notes, "days": days}, guidance,
                      ["Offer export_csv if the user wants a chart; draw it from the CSV."])
 
     def _weekly(self, start_d: date, end_d: date, days: list[dict]) -> list[dict]:
@@ -1175,9 +1269,17 @@ class Tracker:
     def _import_daily_body(self, reader: csv.DictReader) -> dict:
         """Import weigh-ins and activity from a daily CSV (export_csv kind=daily).
         Meals come from the items CSV; this restores the body data."""
-        weights = activity = skipped = 0
+        weights = activity = skipped = notes = 0
         for row in reader:
             ds = row["date"]
+            for part in (row.get("notes") or "").split(" | "):
+                part = part.strip()
+                if not part:
+                    continue
+                tags = re.findall(r"\[([a-z0-9_]+)\]", part)
+                text = re.sub(r"^(\[[a-z0-9_]+\])+\s*", "", part)
+                if text and not self.log_note("add", text, ds, tags)["data"].get("duplicate"):
+                    notes += 1
             if row.get("weight_kg"):
                 w = float(row["weight_kg"])
                 dup = self.conn.execute(
@@ -1193,8 +1295,9 @@ class Tracker:
                               steps=int(float(row["steps"])) if row.get("steps") else None, source="manual")
                 activity += 1
         return _resp({"imported_weigh_ins": weights, "imported_activity_days": activity,
-                      "skipped_duplicates": skipped},
-                     [f"Tell the user: {weights} weigh-in(s) and {activity} activity day(s) restored."])
+                      "imported_notes": notes, "skipped_duplicates": skipped},
+                     [f"Tell the user: {weights} weigh-in(s), {activity} activity day(s) and {notes} "
+                      "note(s) restored."])
 
     # ------------------------------------------------------------------ export
 
@@ -1220,7 +1323,7 @@ class Tracker:
         elif kind == "daily":
             w.writerow(["date", "kcal_raw", "margin_pct", "kcal_counted", "target_kcal", "protein_g",
                         "target_protein_g", "carb_g", "fat_g", "meals_logged", "weight_kg",
-                        "active_kcal", "steps"])
+                        "active_kcal", "steps", "notes"])
             data = self._range(start_d.isoformat(), end_d.isoformat(), limit=False)["data"]
             margin = self._prefs()["margin_pct"]
             by_date = {d["date"]: d for d in data["days"]}
@@ -1228,8 +1331,12 @@ class Tracker:
             weights: dict[str, float] = {}
             for wt in self._weights(start_d, end_d):
                 weights[wt["local_date"]] = wt["weight_kg"]   # last weigh-in of the day
+            notes_by: dict[str, list[str]] = {}
+            for nt in self._notes(start_d, end_d):
+                tag = "".join(f"[{t}]" for t in nt["tags"])
+                notes_by.setdefault(nt["date"], []).append(f"{tag} {nt['text']}".strip())
             rows = 0
-            for ds in sorted(set(by_date) | set(acts) | set(weights)):
+            for ds in sorted(set(by_date) | set(acts) | set(weights) | set(notes_by)):
                 d = by_date.get(ds)
                 a = acts.get(ds) or {}
                 if d:
@@ -1240,7 +1347,8 @@ class Tracker:
                     vals = [""] * 9
                 w.writerow([ds, *vals, weights.get(ds, ""),
                             "" if a.get("active_kcal") is None else a["active_kcal"],
-                            "" if a.get("steps") is None else a["steps"]])
+                            "" if a.get("steps") is None else a["steps"],
+                            " | ".join(notes_by.get(ds, []))])
                 rows += 1
         else:
             raise ValueError("kind must be items or daily")

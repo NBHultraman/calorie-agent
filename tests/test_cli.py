@@ -132,3 +132,11 @@ def test_quick_setup_and_margin_included_import(capsys, db, tmp_path):
     assert code == 0
     code, out = run(capsys, "get_status", '{"date": "2026-12-15"}', "--db", db)
     assert json.loads(out)["data"]["kcal_counted"] == 1100.0
+
+
+def test_log_note_cli(capsys, db):
+    run(capsys, "setup", json.dumps(SETUP), "--db", db)
+    code, out = run(capsys, "log_note", '{"text": "sick, low appetite", "tags": ["sick"]}', "--db", db)
+    assert code == 0 and json.loads(out)["data"]["note"]["tags"] == ["sick"]
+    code, out = run(capsys, "log_note", '{"txt": "x"}', "--db", db)
+    assert code == 1 and "txt" in json.loads(out)["error"]

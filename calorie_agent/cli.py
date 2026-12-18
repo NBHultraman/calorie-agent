@@ -33,6 +33,9 @@ COMMANDS = {
     "food_library": 'Saved foods: {"action": "save"|"find"|"delete", ...}.',
     "log_body": 'Weigh-in and/or activity from a screenshot: {"weight_kg"|"weight_lb", "active_kcal", '
                 '"steps", "exercise_minutes", "workouts", "date"}.',
+    "log_note": 'A note about a day (travel, sick, period, alcohol, salty meal, poor sleep...): '
+                '{"text", "date", "tags": [..]}; {"action": "list", "start", "end"}; '
+                '{"action": "delete", "note_id"}. Never changes the budget.',
     "get_status": 'Today (no args), one day {"date"}, or a review {"start", "end"} with weekly blocks '
                   'and the weight trend.',
     "export_csv": 'CSV of the log: {"start", "end", "kind": "items"|"daily"}. --out writes a file.',
@@ -50,6 +53,7 @@ ALLOWED_ARGS = {
                      "aliases", "source", "note"},
     "log_body": {"date", "weight_kg", "weight_lb", "active_kcal", "steps", "exercise_minutes", "workouts",
                  "source", "note", "measured_at"},
+    "log_note": {"action", "text", "date", "tags", "note_id", "start", "end"},
     "get_status": {"date", "start", "end"},
     "export_csv": {"start", "end", "kind"},
 }
@@ -81,6 +85,9 @@ def _dispatch(t: Tracker, cmd: str, a: dict) -> dict:
         keys = ("weight_kg", "weight_lb", "active_kcal", "steps", "exercise_minutes", "workouts", "note",
                 "measured_at")
         return t.log_body(a.get("date"), **{k: a.get(k) for k in keys}, source=a.get("source", "screenshot"))
+    if cmd == "log_note":
+        return t.log_note(a.get("action", "add"), a.get("text"), a.get("date"), a.get("tags"),
+                          a.get("note_id"), a.get("start"), a.get("end"))
     if cmd == "get_status":
         return t.get_status(a.get("date"), a.get("start"), a.get("end"))
     if cmd == "export_csv":

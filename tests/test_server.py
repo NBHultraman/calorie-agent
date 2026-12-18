@@ -28,7 +28,7 @@ def test_tools_over_mcp():
         async with Client(server) as c:
             names = {t.name for t in (await c.list_tools()).tools}
             assert names == {"setup", "update_settings", "log_meal", "edit_entry",
-                             "food_library", "log_body", "get_status", "export_csv"}
+                             "food_library", "log_body", "log_note", "get_status", "export_csv"}
 
             q = _payload(await c.call_tool("setup", {}))
             assert "questions" in q["data"]
@@ -69,6 +69,9 @@ def test_tools_over_mcp():
             r = await c.call_tool("log_meal", {"meal_type": "snack", "items": [
                 {"name": "bar", "kcal": 200, "carb_g": 20, "protein_g": 20}]})
             assert r.is_error and "duplicate" in r.content[0].text
+
+            r = await c.call_tool("log_note", {"text": "salty ramen dinner", "tags": ["High Sodium"]})
+            assert not r.is_error and _payload(r)["data"]["note"]["tags"] == ["high_sodium"]
 
             r = await c.call_tool("log_body", {"active_kcal": 500, "steps": 7000})
             assert not r.is_error and _payload(r)["data"]["activity"]["steps"] == 7000

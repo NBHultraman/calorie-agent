@@ -514,3 +514,45 @@ def test_margin_included_round_trip_has_no_drift(t):
     rows = "".join(f"2026-12-15,snack,item{i},{v},{i}:00\n" for i, v in enumerate(values, start=10))
     t.import_csv("date,meal,item,calories,time\n" + rows, margin_included=True)
     assert t.get_status(date_="2026-12-15")["data"]["kcal_counted"] == float(sum(values))
+
+
+# ------------------------------------------------------------------ notes
+
+def test_notes_add_list_delete(t):
+    n = t.log_note("add", "flew to NYC, ate out all day", "2026-12-14", ["Travel", "eating out"])["data"]["note"]
+    assert n["date"] == "2026-12-14" and n["tags"] == ["travel", "eating_out"]
+    assert t.log_note("add", "Flew to NYC, ate out all day", "2026-12-14")["data"]["duplicate"] is True
+    t.log_note("add", "period started", "2026-12-15", ["period"])
+    t.log_note("add", "slept 5 hours")                                   # today
+    assert len(t.log_note("list", start="2026-12-01", end="2026-12-16")["data"]["notes"]) == 3
+    assert [x["text"] for x in t.log_note("list", tags=["period"])["data"]["notes"]] == ["period started"]
+    assert t.get_status()["data"]["notes"][0]["text"] == "slept 5 hours"
+    t.log_note("delete", note_id=n["id"])
+    assert len(t.log_note("list", start="2026-12-01", end="2026-12-16")["data"]["notes"]) == 2
+    with pytest.raises(ValueError):
+        t.log_note("add", "  ")
+    with pytest.raises(ValueError, match="no note"):
+        t.log_note("delete", note_id=999)
+
+
+def test_notes_never_change_budget(t):
+    before = t.get_status()["data"]["kcal_left"]
+    t.log_note("add", "big leg day", tags=["training"])
+    assert t.get_status()["data"]["kcal_left"] == before
+
+
+def test_notes_in_review_and_daily_csv_round_trip(t, clock):
+    t.log_meal("lunch", [{"name": "ramen", "kcal": 900}], eaten_at="2026-12-15")
+    t.log_note("add", "salty ramen, 2 beers", "2026-12-15", ["high_sodium", "alcohol"])
+    t.log_note("add", "rest day", "2026-12-16")
+    review = t.get_status(start="2026-12-10", end="2026-12-16")
+    assert [n["date"] for n in review["data"]["notes"]] == ["2026-12-15", "2026-12-16"]
+    assert any("notes" in g for g in review["guidance"])
+    csv_text = t.export_csv("2026-12-10", "2026-12-16", "daily")["data"]["csv"]
+    assert "[high_sodium][alcohol] salty ramen, 2 beers" in csv_text
+    t2 = Tracker(connect(":memory:"), clock=clock)
+    t2.setup(BASE_ANSWERS)
+    assert t2.import_csv(csv_text)["data"]["imported_notes"] == 2
+    restored = t2.log_note("list", start="2026-12-10", end="2026-12-16")["data"]["notes"]
+    assert restored[0]["tags"] == ["high_sodium", "alcohol"] and restored[0]["text"] == "salty ramen, 2 beers"
+    assert t2.import_csv(csv_text)["data"]["imported_notes"] == 0      # no duplicates

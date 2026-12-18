@@ -57,9 +57,10 @@ python3 -m calorie_agent <command> '<JSON arguments>'
 | `edit_entry` | Fix or delete a logged meal |
 | `food_library` | Save, find, delete the user's home recipes and staples |
 | `log_body` | Weigh-in, and/or a day's activity read from a screenshot |
+| `log_note` | A note about a day (travel, sick, period, alcohol...), shown in reviews |
 | `get_status` | Today, one day, or a review with weekly blocks and the weight trend |
 | `export_csv` | CSV of the log (`--out file.csv` to write a file) |
-| `import_csv` | Import a CSV made by `export_csv` (`--file file.csv`) |
+| `import_csv` | Import a meal log CSV: from `export_csv` or another log with date and calories (`--file file.csv`) |
 
 ## 3. First run: setup
 
@@ -131,6 +132,20 @@ logged, skip the reminder. The wrap-up asks: "Anything else today?"
 Break the meal into items with calories and macros **before any margin**.
 The program applies the user's margin to calories by itself.
 
+**If the user doesn't know the calories, you estimate them.** Don't leave
+calories blank, don't refuse, and don't send the user off to look it up:
+
+1. Split the meal into parts (protein, starch, vegetables, oil or butter,
+   sauce, drink) with typical portions. Ask at most one question, about the
+   biggest unknown (usually portion size or oil).
+2. Use official restaurant nutrition when it exists (search if you can),
+   otherwise standard references such as USDA values.
+3. Round up. Use `"source": "estimate"` and write the portions and cooking
+   assumptions in `assumption`, e.g. "about 200 g cooked rice, 1 tbsp oil".
+4. Give the number, then let the user correct it with `edit_entry`.
+5. For a home dish they eat often, offer to save it with `food_library`, so
+   the estimate is made once and reused the same way every time.
+
 ```bash
 python3 -m calorie_agent log_meal '{"meal_type": "lunch",
   "raw_text": "panda bigger plate, half white rice half super greens, double teriyaki chicken",
@@ -195,6 +210,27 @@ python3 -m calorie_agent log_body '{"weight_lb": 208.4}'
 ```
 
 One weigh-in means little: water, salt and carbs move it 1-2 kg.
+
+## 6a. Notes
+
+When the user mentions something worth remembering about a day, save it in
+their words with a short tag. Ask "want me to note that?" if unsure:
+
+```bash
+python3 -m calorie_agent log_note '{"text": "flew to NYC, ate out all day", "tags": ["travel", "eating_out"]}'
+```
+
+Common tags: `travel`, `sick`, `period`, `alcohol`, `high_sodium`,
+`poor_sleep`, `stress`, `training`, `eating_out`, `medication`. `date`
+defaults to today. List with `{"action": "list", "start", "end"}` and remove
+with `{"action": "delete", "note_id"}`.
+
+Notes never change the calorie budget. They are stored in the log, not in
+your memory, so they survive context limits and moving to another agent.
+Day status and reviews return them. When the trend jumps, point to a note
+as a *possible* cause ("2 days after the salty dinner and flight"), and
+never diagnose. The daily CSV has a `notes` column and importing it restores
+them.
 
 ## 7. Reviews, trend and data
 
