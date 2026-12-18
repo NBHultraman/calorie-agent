@@ -1,0 +1,114 @@
+# Calorie Agent
+
+Food tracking through any AI agent (Grok Bot, Claude, ChatGPT, ...), with the
+same rules everywhere: consistency over precision, round up when unsure, a
+calorie margin while cutting, numbers first, no people-pleasing. Design:
+[DESIGN.md](DESIGN.md).
+
+There are two ways to use it. Both share the same core, rules and data
+format.
+
+| | Self-install (CLI) | MCP server |
+|---|---|---|
+| Who runs it | The agent, on its own computer | You, on a computer or a host |
+| Setup | Tell the agent: "Install `<repo URL>` and follow AGENTS.md" | Run the server and give the agent its URL |
+| Dependencies | Python 3.10+ only (plus `tzdata` on Windows) | `mcp` package |
+| Data | On the agent's computer | On your machine, shared by every agent you connect |
+| Moving data | `export_csv` / `import_csv` | Not needed |
+
+## Self-install by an agent
+
+Tell your agent:
+
+> Install https://github.com/NBHultraman/calorie-agent and follow its AGENTS.md
+> to track my food.
+
+[AGENTS.md](AGENTS.md) walks the agent through install, setup, reminders,
+logging, activity screenshots, weigh-ins and weekly CSV backups.
+
+Try the CLI yourself:
+
+```powershell
+cd calorie-agent
+.venv\Scripts\python -m calorie_agent rules
+```
+
+```powershell
+.venv\Scripts\python -m calorie_agent get_status
+```
+
+## Commands and tools
+
+| Name | What it does |
+|---|---|
+| `setup` | First-time questions, then suggested targets with reasons and reminder times |
+| `update_settings` | View or change targets, margin, reminders, review frequency, profile |
+| `log_meal` | Log a meal (items with kcal and macros, or saved foods) and get today's totals |
+| `edit_entry` | Fix or delete a logged meal |
+| `food_library` | Save, find, delete home recipes and staples |
+| `get_status` | Today, one day, or a date-range review |
+| `export_csv` | Item-level or daily CSV, any date range |
+| `import_csv` | CLI only: import an items CSV (duplicates skipped) |
+
+Every response is `{data, guidance, next}`. The rules live in
+`calorie_agent/rules.py`; the MCP server sends them as its instructions and
+the CLI prints them with `rules`.
+
+The margin (default +10% while cutting) applies to calories only; protein is
+never inflated.
+
+## Develop
+
+```powershell
+cd calorie-agent
+py -3.14 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+```
+
+```powershell
+.venv\Scripts\python -m pytest -q
+```
+
+## MCP server
+
+**Local agent (stdio)**, e.g. Claude Code in this folder (`.mcp.json`, not
+committed) or a desktop app that launches MCP servers:
+
+```powershell
+.venv\Scripts\python -m calorie_agent.server
+```
+
+**Remote agent (HTTP)**, which connects to a public URL:
+
+```powershell
+cd calorie-agent
+.venv\Scripts\python -m calorie_agent.server --http --public
+```
+
+It prints `http://127.0.0.1:8765/mcp/<token>`. The token is created once and
+saved next to the database. **The path is the password**: anyone with the
+full URL can read and write your log. Set `CALORIE_AGENT_TOKEN` to choose
+your own.
+
+To reach it from the internet, use a Cloudflare quick tunnel:
+
+```powershell
+winget install Cloudflare.cloudflared
+```
+
+```powershell
+cloudflared tunnel --url http://127.0.0.1:8765
+```
+
+Give the agent `https://<random>.trycloudflare.com/mcp/<token>`. The address
+changes whenever cloudflared restarts, and your computer must be on for the
+agent to log.
+
+## Data
+
+- Default database: `~/.calorie-agent/calorie.db`, outside the code folder.
+  Override with `--db` or `CALORIE_AGENT_DB`. (The local `.mcp.json` in this
+  folder points at `data\calorie.db`.)
+- Back up with `export_csv`, or by copying the database file.
+- `data/`, `.mcp.json` and `.claude/` are in `.gitignore`, so personal data
+  and local config are never pushed.

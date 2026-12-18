@@ -1,0 +1,23 @@
+[project]
+name = "calorie-agent"
+version = "0.1.0"
+description = "Food tracking through any AI agent: a CLI and an MCP server with shared rules."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "tzdata; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+mcp = ["mcp>=2.3,<3"]
+dev = ["mcp>=2.3,<3", "pytest"]
+
+[project.scripts]
+calorie-agent = "calorie_agent.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["calorie_agent"]

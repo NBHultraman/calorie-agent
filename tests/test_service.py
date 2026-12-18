@@ -1,0 +1,335 @@
+import csv
+import io
+from datetime import datetime, timezone
+
+import pytest
+
+from calorie_agent import targets as tg
+from calorie_agent.db import connect
+from calorie_agent.service import Tracker
+
+
+class Clock:
+    def __init__(self, iso):
+        self.now = datetime.fromisoformat(iso)
+
+    def __call__(self):
+        return self.now
+
+
+BASE_ANSWERS = {"sex": "male", "age": 30, "height_cm": 180, "weight_kg": 80,
+                "activity_level": "moderate", "goal": "cut", "timezone": "America/Chicago"}
+
+
+@pytest.fixture
+def clock():
+    # 18:00 UTC = 12:00 in Chicago
+    return Clock("2026-12-16T18:00:00+00:00")
+
+
+@pytest.fixture
+def t(clock):
+    tr = Tracker(connect(":memory:"), clock=clock)
+    tr.setup(BASE_ANSWERS)
+    return tr
+
+
+# ------------------------------------------------------------------ targets
+
+def test_mifflin_matches_hand_calculation():
+    s = tg.suggest(**{k: v for k, v in BASE_ANSWERS.items() if k != "timezone"})
+    # BMR = 10*80 + 6.25*180 - 5*30 + 5 = 1780
+    assert s.bmr == 1780
+    # reported 'moderate' (x1.465 = 2608 on the calculator) is applied as 'light' (x1.375 = 2447.5)
+    assert s.tdee_reference == 2608
+    assert s.activity_applied == "light"
+    assert s.tdee == 2448
+    # start 500 below: 1947.5 -> 1950; reference pace 500*7/7700 = 0.45 kg/week
+    assert s.kcal == 1950
+    assert s.reference_pace_kg_per_week == 0.45
+    assert s.protein_g == 160           # 2.0 g/kg x 80
+    assert s.fat_g == 54                # 25% of 1950 / 9 = 54.2
+    assert s.carb_g == 206              # (1950 - 640 - 486) / 4
+    assert s.margin_pct == 10
+    assert any("reference only" in r for r in s.reasons)
+
+
+def test_step_down_can_be_turned_off_and_sedentary_stays():
+    base = {k: v for k, v in BASE_ANSWERS.items() if k != "timezone"}
+    assert tg.suggest(**base, activity_step_down=False).kcal == 2110     # 2607.7 - 500
+    s = tg.suggest(**{**base, "activity_level": "sedentary"})
+    assert s.activity_applied == "sedentary"
+
+
+def test_pace_is_used_when_given():
+    base = {k: v for k, v in BASE_ANSWERS.items() if k != "timezone"}
+    s = tg.suggest(**base, pace_kg_per_week=0.25)
+    assert s.kcal == 2170                  # 2447.5 - 275
+    assert s.reference_pace_kg_per_week == 0.25
+
+
+def test_female_floor_and_warning():
+    s = tg.suggest(sex="female", age=60, height_cm=150, weight_kg=50, activity_level="sedentary",
+                   goal="cut")
+    assert s.kcal == 1200
+    assert s.warnings
+
+
+def test_high_bmi_uses_goal_weight_for_protein():
+    s = tg.suggest(sex="male", age=40, height_cm=175, weight_kg=120, activity_level="light",
+                   goal="cut", goal_weight_kg=85)
+    assert s.protein_g == 170           # 2.0 x 85, not 2.0 x 120
+
+
+def test_maintain_has_no_margin():
+    s = tg.suggest(**{**{k: v for k, v in BASE_ANSWERS.items() if k != "timezone"}, "goal": "maintain"})
+    assert s.margin_pct == 0
+    assert s.kcal == 2450
+
+
+# -------------------------------------------------------------------- setup
+
+def test_setup_without_answers_returns_questions(clock):
+    tr = Tracker(connect(":memory:"), clock=clock)
+    out = tr.setup()
+    assert "questions" in out["data"]
+    assert out["next"]
+
+
+def test_setup_accepts_imperial_units(clock):
+    tr = Tracker(connect(":memory:"), clock=clock)
+    out = tr.setup({**{k: v for k, v in BASE_ANSWERS.items() if k not in ("height_cm", "weight_kg")},
+                    "height_in": 70.87, "weight_lb": 176.4})
+    assert out["data"]["targets"]["kcal"] == 1950
+    assert out["data"]["estimates"]["maintenance_calculator_reference"] == 2608
+
+
+def test_setup_missing_field_errors(clock):
+    tr = Tracker(connect(":memory:"), clock=clock)
+    with pytest.raises(ValueError, match="age"):
+        tr.setup({k: v for k, v in BASE_ANSWERS.items() if k != "age"})
+
+
+def test_setup_bad_timezone(clock):
+    tr = Tracker(connect(":memory:"), clock=clock)
+    with pytest.raises(ValueError, match="timezone"):
+        tr.setup({**BASE_ANSWERS, "timezone": "Central"})
+
+
+def test_setup_default_reminders_include_wrap_up(t):
+    rem = t.settings()["data"]["reminders"]
+    assert rem == {"lunch": "12:30", "dinner": "18:30", "wrap_up": "21:30"}
+
+
+# ------------------------------------------------------------------ logging
+
+def test_log_meal_applies_margin_to_calories_only(t):
+    out = t.log_meal("lunch", [{"name": "Double-Double", "kcal": 610, "protein_g": 37,
+                                "carb_g": 41, "fat_g": 34, "source": "restaurant"}],
+                     raw_text="in and out double double")
+    day = out["data"]["day"]
+    assert day["raw"]["kcal"] == 610
+    assert day["kcal_counted"] == 671.0      # 610 * 1.10
+    assert day["raw"]["protein_g"] == 37     # protein is never inflated
+    assert day["protein_left_g"] == 123
+    assert day["kcal_left"] == 1950 - 671
+    assert out["data"]["entry"]["local_date"] == "2026-12-16"
+
+
+def test_overage_is_flagged(t):
+    out = t.log_meal("dinner", [{"name": "cupcakes", "qty": "2", "kcal": 2000}])
+    assert out["data"]["day"]["over_kcal"] == 250.0   # 2200 - 1950
+    assert any("over target" in g for g in out["guidance"])
+
+
+def test_saved_food_by_alias_and_servings(t):
+    t.food_library("save", name="Taro protein", serving_desc="1 scoop (32g)", kcal=160,
+                   protein_g=25, carb_g=7, fat_g=3, aliases=["boba protein"])
+    out = t.log_meal("snack", [{"food": "BOBA PROTEIN", "servings": 2}])
+    item = out["data"]["entry"]["items"][0]
+    assert item["name"] == "Taro protein"
+    assert item["kcal"] == 320 and item["protein_g"] == 50
+    assert item["source"] == "library"
+
+
+def test_unknown_saved_food_errors_with_suggestions(t):
+    t.food_library("save", name="Chicken Alfredo", serving_desc="1 bowl", kcal=508, protein_g=80)
+    with pytest.raises(ValueError, match="Chicken Alfredo"):
+        t.log_meal("dinner", [{"food": "Chicken pasta"}])
+
+
+def test_food_save_updates_existing(t):
+    t.food_library("save", name="Oats", serving_desc="40g", kcal=150)
+    out = t.food_library("save", name="oats", serving_desc="40g", kcal=152)
+    assert out["data"]["updated"] is True
+    assert t.food_library("find", query="oat")["data"]["count"] == 1
+
+
+def test_log_for_yesterday_by_date(t):
+    out = t.log_meal("dinner", [{"name": "salmon", "kcal": 400}], eaten_at="2026-12-15")
+    assert out["data"]["entry"]["local_date"] == "2026-12-15"
+    assert t.get_status()["data"]["raw"]["kcal"] == 0
+
+
+def test_late_night_utc_counts_as_local_day(clock, t):
+    clock.now = datetime(2026, 12, 17, 4, 30, tzinfo=timezone.utc)   # 22:30 Dec 16 in Chicago
+    out = t.log_meal("snack", [{"name": "yogurt", "kcal": 100}])
+    assert out["data"]["entry"]["local_date"] == "2026-12-16"
+
+
+def test_invalid_item_errors(t):
+    with pytest.raises(ValueError):
+        t.log_meal("lunch", [{"name": "mystery"}])
+    with pytest.raises(ValueError):
+        t.log_meal("brunch", [{"name": "eggs", "kcal": 200}])
+
+
+def test_edit_and_delete_entry(t):
+    e = t.log_meal("lunch", [{"name": "rice", "kcal": 300}])["data"]["entry"]
+    out = t.edit_entry(e["id"], items=[{"name": "rice", "kcal": 400}])
+    assert out["data"]["day"]["raw"]["kcal"] == 400
+    t.edit_entry(e["id"], action="delete")
+    assert t.get_status()["data"]["entries"] == []
+    with pytest.raises(ValueError):
+        t.edit_entry(e["id"])
+
+
+# ------------------------------------------------------------------- status
+
+def test_missing_meals_after_reminder_time(clock, t):
+    clock.now = datetime(2026, 12, 16, 19, 0, tzinfo=timezone.utc)   # 13:00 Chicago
+    st = t.get_status()
+    assert st["data"]["meals_missing"] == ["lunch"]
+    t.log_meal("lunch", [{"name": "bowl", "kcal": 700}])
+    assert t.get_status()["data"]["meals_missing"] == []
+
+
+def test_range_summary(t):
+    t.log_meal("lunch", [{"name": "a", "kcal": 1000, "protein_g": 100}], eaten_at="2026-12-14")
+    t.log_meal("dinner", [{"name": "b", "kcal": 1000, "protein_g": 60}], eaten_at="2026-12-14")
+    t.log_meal("lunch", [{"name": "c", "kcal": 1500, "protein_g": 160}], eaten_at="2026-12-15")
+    s = t.get_status(start="2026-12-10", end="2026-12-16")["data"]["summary"]
+    assert s["days_in_range"] == 7 and s["days_logged"] == 2
+    assert s["days_on_target"] == 1          # 2200 counted > 1950; 1650 counted <= 1950
+    assert s["days_protein_hit"] == 2        # 160 >= 152 on both days
+    assert s["avg_kcal_counted"] == 1925.0
+
+
+# ----------------------------------------------------------------- settings
+
+def test_raise_protein_rebalances_carbs(t):
+    before = t.settings()["data"]["targets"]
+    out = t.update_settings({"protein_g": 180})
+    after = out["data"]["targets"]
+    assert after["protein_g"] == 180 and after["kcal"] == before["kcal"]
+    assert after["carb_g"] == before["carb_g"] - 20
+    assert after["source"] == "user"
+
+
+def test_turn_margin_off(t):
+    t.update_settings({"margin_pct": 0})
+    out = t.log_meal("lunch", [{"name": "x", "kcal": 500}])
+    assert out["data"]["day"]["kcal_counted"] == 500
+
+
+def test_reminder_merge_and_remove(t):
+    out = t.update_settings({"reminders": {"breakfast": "8:00", "wrap_up": None}})
+    assert out["data"]["reminders"] == {"lunch": "12:30", "dinner": "18:30", "breakfast": "08:00"}
+
+
+def test_weight_change_suggests_recompute(t):
+    out = t.update_settings({"weight_kg": 78})
+    assert any("recompute" in g for g in out["guidance"])
+    out = t.update_settings({"recompute_targets": True})
+    assert out["data"]["targets"]["kcal"] < 1950
+
+
+# ------------------------------------------------------------------- export
+
+def test_export_items_and_daily(t):
+    t.log_meal("lunch", [{"name": "rice, white", "kcal": 286, "source": "restaurant",
+                          "assumption": "half portion"}, {"name": "greens", "kcal": 72}],
+               raw_text='half rice, "super greens"')
+    items = list(csv.DictReader(io.StringIO(t.export_csv()["data"]["csv"])))
+    assert len(items) == 2
+    assert items[0]["item"] == "rice, white"
+    assert items[0]["raw_text"] == 'half rice, "super greens"'
+    daily = list(csv.DictReader(io.StringIO(t.export_csv(kind="daily")["data"]["csv"])))
+    assert daily[0]["kcal_raw"] == "358.0" and daily[0]["kcal_counted"] == "393.8"
+
+
+def test_requires_setup(clock):
+    tr = Tracker(connect(":memory:"), clock=clock)
+    with pytest.raises(ValueError, match="setup"):
+        tr.log_meal("lunch", [{"name": "x", "kcal": 1}])
+
+
+# --------------------------------------------------------------- body/trend
+
+def test_log_body_activity_replaces_and_weight_updates_profile(t):
+    t.log_body(active_kcal=300, steps=4000)
+    out = t.log_body(active_kcal=650, workouts=["legs 60 min"])
+    assert out["data"]["activity"] == {"active_kcal": 650.0, "steps": 4000,
+                                       "exercise_minutes": None, "workouts": ["legs 60 min"]}
+    assert any("NOT added" in g for g in out["guidance"])
+    t.log_body(weight_lb=200)
+    st = t.get_status()["data"]
+    assert st["weight_kg"] == 90.7 and st["activity"]["active_kcal"] == 650.0
+    assert st["kcal_left"] == 1950        # activity never changes the budget
+    assert t.settings()["data"]["profile"]["weight_kg"] == 90.7
+
+
+def test_log_body_needs_something(t):
+    with pytest.raises(ValueError):
+        t.log_body()
+    with pytest.raises(ValueError, match="looks wrong"):
+        t.log_body(weight_kg=5)
+
+
+def _fill(t, start, days, kcal, w0, slope_per_day, weigh_every=3):
+    from datetime import date, timedelta
+    d0 = date.fromisoformat(start)
+    for i in range(days):
+        ds = (d0 + timedelta(days=i)).isoformat()
+        t.log_meal("dinner", [{"name": "food", "kcal": kcal, "protein_g": 150}], eaten_at=ds)
+        if i % weigh_every == 0:
+            t.log_body(ds, weight_kg=round(w0 + slope_per_day * i, 2))
+
+
+def test_trend_too_early_says_keep_logging(clock, t):
+    _fill(t, "2026-12-03", 14, 1600, 80, -0.05)
+    out = t.get_status(start="2026-12-10", end="2026-12-16")
+    tr = out["data"]["trend"]
+    assert tr["status"] == "trend" and tr["observed_maintenance_kcal"] is None
+    assert any("Not enough data" in g for g in out["guidance"])
+    assert len(out["data"]["weekly"]) == 1     # the review range itself is one week
+
+
+def test_trend_finds_observed_maintenance(clock, t):
+    # 28 days at 1600 raw (1760 counted) losing 0.5 kg/week -> maintenance ~ 1760 + 550 = 2310
+    _fill(t, "2026-11-19", 28, 1600, 85, -0.5 / 7)
+    out = t.get_status(start="2026-11-19", end="2026-12-16")
+    tr = out["data"]["trend"]
+    assert tr["slope_kg_per_week"] == pytest.approx(-0.5, abs=0.02)
+    assert tr["observed_maintenance_kcal"] == pytest.approx(2310, abs=20)
+    assert any("real maintenance" in g for g in out["guidance"])
+    weekly = out["data"]["weekly"]
+    assert len(weekly) == 4 and weekly[-1]["avg_kcal_counted"] == 1760.0
+    assert weekly[0]["avg_weight_kg"] > weekly[-1]["avg_weight_kg"]
+
+
+def test_daily_csv_round_trips_body_data(clock, t):
+    t.log_body("2026-12-15", weight_kg=88.4)
+    t.log_body("2026-12-15", active_kcal=500, steps=8000)
+    t.log_meal("lunch", [{"name": "x", "kcal": 500}], eaten_at="2026-12-15")
+    daily = t.export_csv(start="2026-12-01", kind="daily")["data"]["csv"]
+    row = list(csv.DictReader(io.StringIO(daily)))[0]
+    assert row["weight_kg"] == "88.4" and row["active_kcal"] == "500.0" and row["steps"] == "8000"
+
+    other = Tracker(connect(":memory:"), clock=clock)
+    other.setup(BASE_ANSWERS)
+    out = other.import_csv(daily)
+    assert out["data"]["imported_weigh_ins"] == 1 and out["data"]["imported_activity_days"] == 1
+    assert other.import_csv(daily)["data"]["skipped_duplicates"] == 1
+    st = other.get_status(date_="2026-12-15")["data"]
+    assert st["weight_kg"] == 88.4 and st["activity"]["steps"] == 8000

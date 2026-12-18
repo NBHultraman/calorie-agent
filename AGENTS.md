@@ -1,0 +1,197 @@
+# AGENTS.md: install and use Calorie Agent
+
+You are an AI agent with your own computer. Your user wants you to track
+their food with this program. Follow this file step by step.
+
+Calorie Agent is a small Python program. It keeps the user's food log in a
+SQLite file on your computer and does the math (targets, margin, totals,
+reviews) so every agent applies the same rules. You talk to the user; the
+program stores and calculates.
+
+## 1. Install
+
+Needs Python 3.10 or newer and git. No other packages are needed on Linux or
+macOS.
+
+```bash
+git clone https://github.com/NBHultraman/calorie-agent.git
+cd calorie-agent
+python3 -m calorie_agent rules
+```
+
+On Windows only, also run `python -m pip install tzdata` (Windows has no
+timezone database).
+
+`rules` prints the rules you must follow. Read them now and keep following
+them in every conversation about food.
+
+The log is stored in `~/.calorie-agent/calorie.db`, outside the code folder,
+so updating or re-cloning the code never touches it. To update the code:
+`git pull`.
+
+All commands below run from the `calorie-agent` folder. If `python3` is not
+the command on your system, use `python`.
+
+## 2. How to call it
+
+```bash
+python3 -m calorie_agent <command> '<JSON arguments>'
+```
+
+- Arguments are one JSON object. If quoting is awkward, write the JSON to a
+  file and pass `--file args.json`, or pipe it in with `-`.
+- Output is JSON: `{"data": ..., "guidance": [...], "next": [...]}`.
+  `data` is the numbers. **Follow `guidance`** (how to phrase your reply) and
+  **`next`** (what to do next).
+- On a mistake the output is `{"error": "..."}` with exit code 1. Read the
+  message, fix the arguments, and try again.
+- Text in the output is ASCII-escaped JSON (e.g. `\u5348`); decode it as
+  normal JSON.
+
+| Command | What it does |
+|---|---|
+| `rules` | The rules to follow |
+| `setup` | No args: the questions to ask. With answers: saves the profile, returns suggested targets |
+| `update_settings` | No args: current settings. With args: change targets, margin, reminders, profile |
+| `log_meal` | Log one meal, returns today's totals |
+| `edit_entry` | Fix or delete a logged meal |
+| `food_library` | Save, find, delete the user's home recipes and staples |
+| `log_body` | Weigh-in, and/or a day's activity read from a screenshot |
+| `get_status` | Today, one day, or a review with weekly blocks and the weight trend |
+| `export_csv` | CSV of the log (`--out file.csv` to write a file) |
+| `import_csv` | Import a CSV made by `export_csv` (`--file file.csv`) |
+
+## 3. First run: setup
+
+```bash
+python3 -m calorie_agent setup
+```
+
+It returns the questions. Ask them conversationally, a few at a time, then
+save the answers:
+
+```bash
+python3 -m calorie_agent setup '{"sex": "male", "age": 35, "height_in": 70, "weight_lb": 190,
+  "activity_level": "light", "goal": "cut", "timezone": "America/Chicago",
+  "experience": "experienced"}'
+```
+
+Show the suggested targets with their reasons and ask whether to accept or
+adjust. Present them as a **starting point, not a promise**:
+
+- The activity level is applied one step lower than the user reported,
+  because most people overrate it. The calculator's number is shown as a
+  reference (`maintenance_calculator_reference`).
+- Any kg-per-week figure is a reference only. Every body is different; the
+  user's weight trend over the coming weeks shows their real maintenance. If the user has their own numbers:
+
+```bash
+python3 -m calorie_agent update_settings '{"kcal": 2200, "protein_g": 180}'
+```
+
+Carbs adjust automatically to keep calories on target.
+
+If the user already has a log from another agent, ask them for the CSV and
+import it after setup: `python3 -m calorie_agent import_csv --file log.csv`.
+
+## 4. Reminders
+
+`setup` returns reminder times (by default lunch 12:30, dinner 18:30 and an
+evening wrap-up at 21:30, in the user's timezone). Create them in your own
+scheduler. At each reminder, first run `get_status`; if that meal is already
+logged, skip the reminder. The wrap-up asks: "Anything else today?"
+
+## 5. Logging a meal
+
+Break the meal into items with calories and macros **before any margin**.
+The program applies the user's margin to calories by itself.
+
+```bash
+python3 -m calorie_agent log_meal '{"meal_type": "lunch",
+  "raw_text": "panda bigger plate, half white rice half super greens, double teriyaki chicken",
+  "agent_name": "Grok",
+  "items": [
+    {"name": "white rice (half)", "kcal": 260, "protein_g": 5, "carb_g": 58, "fat_g": 0, "source": "restaurant"},
+    {"name": "super greens (half)", "kcal": 45, "protein_g": 3, "carb_g": 5, "fat_g": 2, "source": "restaurant"},
+    {"name": "grilled teriyaki chicken x2", "kcal": 550, "protein_g": 72, "carb_g": 16, "fat_g": 22,
+     "source": "restaurant", "assumption": "sauce included"}
+  ]}'
+```
+
+- `meal_type`: breakfast, lunch, dinner or snack.
+- `source`: library, label, restaurant or estimate.
+- `eaten_at`: omit for now; `"2026-12-16"` for a past day; or an ISO datetime.
+- A saved food: `{"food": "taro protein", "servings": 1}`.
+- Put anything you assumed (oil, sauce, portion) in `assumption`.
+
+Save foods the user eats often:
+
+```bash
+python3 -m calorie_agent food_library '{"action": "save", "name": "Taro protein",
+  "serving_desc": "1 scoop", "kcal": 160, "protein_g": 25, "carb_g": 7, "fat_g": 3,
+  "aliases": ["boba protein"], "source": "label"}'
+```
+
+Fix a mistake with the entry id from `log_meal` or `get_status`:
+
+```bash
+python3 -m calorie_agent edit_entry '{"entry_id": 12, "action": "delete"}'
+```
+
+## 6. Activity and weight
+
+When the user sends a screenshot from a watch or fitness app, read the
+numbers and log them:
+
+```bash
+python3 -m calorie_agent log_body '{"active_kcal": 620, "steps": 9800, "exercise_minutes": 55,
+  "workouts": ["upper body strength 50 min"]}'
+```
+
+Activity is for the trend only; never add it to the calorie budget. Logging a
+newer screenshot for the same day replaces that day's numbers.
+
+Ask for 1-2 weigh-ins a week (morning, after the bathroom):
+
+```bash
+python3 -m calorie_agent log_body '{"weight_lb": 208.4}'
+```
+
+One weigh-in means little: water, salt and carbs move it 1-2 kg.
+
+## 7. Reviews, trend and data
+
+- Today: `python3 -m calorie_agent get_status`
+- A week: `python3 -m calorie_agent get_status '{"start": "2026-12-11", "end": "2026-12-17"}'`
+- The user's chosen review frequency is in `update_settings` (no args).
+- A review returns `weekly` blocks (intake, protein, weight, activity) and a
+  `trend` over at least the last 8 weeks. Once there are 3+ weeks, 4+
+  weigh-ins and most days logged, `trend.observed_maintenance_kcal` is the
+  user's real maintenance number, learned from their own data. Explain it,
+  connect it to what they ate, and suggest target changes only from it. The
+  goal is that the user understands their own body.
+- Charts: export a CSV and draw from it. Do not smooth over bad days.
+
+## 8. Backups (important)
+
+Your computer may be reset. Once a week, after the weekly review, send the
+user their log so it is never lost:
+
+```bash
+python3 -m calorie_agent export_csv '{"start": "2000-01-01"}' --out calorie-log.csv
+python3 -m calorie_agent export_csv '{"start": "2000-01-01", "kind": "daily"}' --out calorie-daily.csv
+```
+
+Send both files to the user and tell them to keep them: `calorie-log.csv`
+has the meals, `calorie-daily.csv` the daily totals, weigh-ins and activity.
+If your computer is reset, reinstall (step 1), run setup again, and import
+both files with `import_csv --file ...`.
+
+## 9. Check the install
+
+```bash
+python3 -m calorie_agent get_status
+```
+
+Before setup this returns `{"error": "Not set up yet. Call setup first."}`,
+which means the install works.
