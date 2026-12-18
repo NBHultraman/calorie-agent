@@ -358,3 +358,125 @@ def test_no_activity_gives_optional_hint(t):
     out = t.get_status(start="2026-12-10", end="2026-12-16")
     assert out["data"]["activity_trend"]["status"] == "not_enough_data"
     assert any("Optional" in g for g in out["guidance"])
+
+
+# ------------------------------------------------------ fixes from Grok's test
+
+def test_misspelled_fields_map_or_fail_never_zero(t):
+    out = t.log_meal("lunch", [{"name": "rice", "calories": 300, "carbs_g": 60, "protein": 6, "fat": 1}])
+    item = out["data"]["entry"]["items"][0]
+    assert (item["kcal"], item["carb_g"], item["protein_g"], item["fat_g"]) == (300, 60, 6, 1)
+    assert any("normalized" in g for g in out["guidance"])
+    with pytest.raises(ValueError, match="unknown item field 'carbz'"):
+        t.log_meal("dinner", [{"name": "rice", "kcal": 300, "carbz": 60}])
+    with pytest.raises(ValueError, match="twice"):
+        t.log_meal("dinner", [{"name": "rice", "kcal": 300, "carb_g": 60, "carbs": 60}])
+
+
+def test_negative_and_absurd_values_rejected(t):
+    for bad in ({"name": "x", "kcal": -100}, {"name": "x", "kcal": 100, "protein_g": -5},
+                {"name": "x", "kcal": 50000}, {"name": "x", "kcal": "lots"}):
+        with pytest.raises(ValueError):
+            t.log_meal("lunch", [bad])
+    t.food_library("save", name="Oats", serving_desc="40g", kcal=150)
+    with pytest.raises(ValueError, match="servings"):
+        t.log_meal("breakfast", [{"food": "oats", "servings": -1}])
+
+
+def test_duplicate_meal_refused_unless_allowed(t):
+    meal = [{"name": "Panda bowl", "kcal": 800, "protein_g": 50}]
+    first = t.log_meal("lunch", meal, eaten_at="2026-12-16")["data"]["entry"]["id"]
+    with pytest.raises(ValueError, match=f"duplicate of entry {first}"):
+        t.log_meal("lunch", meal, eaten_at="2026-12-16")
+    assert t.get_status(date_="2026-12-16")["data"]["raw"]["kcal"] == 800
+    t.log_meal("lunch", meal, eaten_at="2026-12-16", allow_duplicate=True)
+    assert t.get_status(date_="2026-12-16")["data"]["raw"]["kcal"] == 1600
+    # same food at another meal is not a duplicate
+    t.log_meal("dinner", meal, eaten_at="2026-12-16")
+
+
+def test_margin_included_is_not_padded_twice(t):
+    out = t.log_meal("lunch", [{"name": "bowl", "kcal": 1100, "margin_included": True}])
+    item = out["data"]["entry"]["items"][0]
+    assert item["kcal"] == 1000.0 and "margin already included" in item["assumption"]
+    assert out["data"]["day"]["kcal_counted"] == 1100.0
+
+
+def test_quick_setup_targets_only(clock):
+    tr = Tracker(connect(":memory:"), clock=clock)
+    out = tr.setup({"kcal": 2200, "protein_g": 180, "timezone": "America/Chicago", "margin_pct": 10})
+    d = out["data"]
+    assert d["mode"] == "quick" and d["experience"] == "experienced"
+    assert d["targets"] == {"kcal": 2200, "protein_g": 180, "carb_g": 232, "fat_g": 61}
+    assert not any("weigh in" in n for n in out["next"])
+    assert any("optional" in n for n in out["next"])
+    day = tr.log_meal("lunch", [{"name": "x", "kcal": 1000}])["data"]["day"]
+    assert day["kcal_counted"] == 1100.0 and day["kcal_left"] == 1100.0
+    # no body stats: suggestions are refused with a clear message, manual changes work
+    with pytest.raises(ValueError, match="body stats"):
+        tr.update_settings({"recompute_targets": True})
+    assert tr.update_settings({"kcal": 2100})["data"]["targets"]["kcal"] == 2100
+    # experienced users are not pushed to weigh in
+    g = tr.get_status(start="2026-12-10", end="2026-12-16")["guidance"]
+    assert any("optional for this user" in x for x in g)
+    assert not any("Optional: a watch" in x for x in g)
+
+
+def test_quick_setup_needs_protein_and_timezone(clock):
+    tr = Tracker(connect(":memory:"), clock=clock)
+    with pytest.raises(ValueError, match="protein_g"):
+        tr.setup({"kcal": 2200, "timezone": "America/Chicago"})
+    with pytest.raises(ValueError, match="timezone is required"):
+        tr.setup({"kcal": 2200, "protein_g": 180})
+    with pytest.raises(ValueError, match="unknown setup fields"):
+        tr.setup({"kcal": 2200, "protein_g": 180, "timezone": "UTC", "calories": 1})
+
+
+def test_full_setup_requires_timezone(clock):
+    tr = Tracker(connect(":memory:"), clock=clock)
+    with pytest.raises(ValueError, match="timezone"):
+        tr.setup({k: v for k, v in BASE_ANSWERS.items() if k != "timezone"})
+
+
+def test_import_generic_log(t):
+    grok_log = (
+        "Date,Meal,Food,Calories,Protein,Carbs,Fat\n"
+        "12/15/2026,Lunch,Double-Double,671,37,45,37\n"
+        "12/15/2026,Lunch,Animal Style fries,825,20,60,45\n"
+        "12/15/2026,Dinner,cupcakes x2,660,6,84,28\n"
+        "12/15/2026,Snacks,taro protein,176,25,7,3\n"
+    )
+    out = t.import_csv(grok_log, margin_included=True)
+    assert out["data"]["imported_entries"] == 3
+    day = t.get_status(date_="2026-12-15")["data"]
+    assert day["meals_logged"] == ["lunch", "dinner", "snack"]
+    assert day["kcal_counted"] == pytest.approx(2332, abs=0.5)    # matches Grok's own total
+    assert t.import_csv(grok_log, margin_included=True)["data"]["skipped_duplicates"] == 3
+
+
+def test_import_generic_needs_date_and_calories(t):
+    with pytest.raises(ValueError, match="calories column"):
+        t.import_csv("Date,Food\n2026-12-15,rice\n")
+    with pytest.raises(ValueError, match="line 2"):
+        t.import_csv("date,kcal\nyesterday,100\n")
+
+
+def test_old_database_is_migrated(tmp_path, clock):
+    import sqlite3
+    path = tmp_path / "old.db"
+    c = sqlite3.connect(path)
+    c.executescript("""
+        CREATE TABLE profiles (user_id INTEGER PRIMARY KEY, sex TEXT NOT NULL, age INTEGER NOT NULL,
+          height_cm REAL NOT NULL, weight_kg REAL NOT NULL, goal_weight_kg REAL, body_fat_pct REAL,
+          activity_level TEXT NOT NULL, goal TEXT NOT NULL, pace_kg_per_week REAL,
+          experience TEXT NOT NULL DEFAULT 'beginner', timezone TEXT NOT NULL DEFAULT 'UTC',
+          updated_at TEXT NOT NULL);
+        INSERT INTO profiles VALUES (1,'male',26,188,95,NULL,NULL,'light','cut',0.45,'experienced',
+          'America/Chicago','2026-12-17');
+    """)
+    c.commit(); c.close()
+    tr = Tracker(connect(path), clock=clock)
+    s = tr.settings  # profile survived the rebuild
+    assert tr._profile()["weight_kg"] == 95 and tr._profile()["activity_step_down"] == 1
+    tr2 = Tracker(connect(tmp_path / "fresh.db"), clock=clock)
+    tr2.setup({"kcal": 2000, "protein_g": 150, "timezone": "UTC"})   # nullable stats work

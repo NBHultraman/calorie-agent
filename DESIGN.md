@@ -110,6 +110,11 @@ Suggestions stay short, concrete and based on the user's own numbers.
 
 ### 5.1 Setup
 
+**Quick setup** (added after testing with Grok): users who already know
+their numbers give calories, protein and their timezone, nothing else. No
+body stats, no questionnaire, and weigh-ins are optional for them. Full setup
+below is for beginners.
+
 **Required** (same inputs as calculator.net's calorie calculator):
 - Age, sex, height, weight, activity level
 - Goal: cut / maintain / gain, and the desired pace

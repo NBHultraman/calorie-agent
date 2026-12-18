@@ -87,9 +87,11 @@ def test_move_log_between_agents_with_csv(capsys, tmp_path):
     run(capsys, "export_csv", '{"start": "2026-12-01", "end": "2026-12-31"}', "--out", str(csv_path), "--db", a)
 
     code, out = run(capsys, "import_csv", "--file", str(csv_path), "--db", b)
-    assert json.loads(out)["data"] == {"imported_entries": 2, "skipped_duplicates": 0}
+    d = json.loads(out)["data"]
+    assert (d["imported_entries"], d["skipped_duplicates"]) == (2, 0)
     code, out = run(capsys, "import_csv", "--file", str(csv_path), "--db", b)
-    assert json.loads(out)["data"] == {"imported_entries": 0, "skipped_duplicates": 2}
+    d = json.loads(out)["data"]
+    assert (d["imported_entries"], d["skipped_duplicates"]) == (0, 2)
 
     code, out = run(capsys, "get_status", '{"start": "2026-12-14", "end": "2026-12-15"}', "--db", b)
     assert json.loads(out)["data"]["summary"]["avg_kcal_counted"] == 880.0   # (770 + 990) / 2
@@ -102,7 +104,7 @@ def test_import_rejects_other_csv(capsys, db, tmp_path):
     p = tmp_path / "x.csv"
     p.write_text("a,b\n1,2\n", encoding="utf-8")
     code, out = run(capsys, "import_csv", "--file", str(p), "--db", db)
-    assert code == 1 and "export_csv" in json.loads(out)["error"]
+    assert code == 1 and "calories column" in json.loads(out)["error"]
 
 
 def test_log_body_from_screenshot_numbers(capsys, db):
@@ -112,3 +114,21 @@ def test_log_body_from_screenshot_numbers(capsys, db):
     assert code == 0 and json.loads(out)["data"]["activity"]["steps"] == 9800
     code, out = run(capsys, "log_body", '{"weight_lb": 208.4}', "--db", db)
     assert json.loads(out)["data"]["weight_kg"] == 94.5
+
+
+def test_unknown_top_level_argument_rejected(capsys, db):
+    run(capsys, "setup", json.dumps(SETUP), "--db", db)
+    code, out = run(capsys, "get_status", '{"day": "2026-12-16"}', "--db", db)
+    assert code == 1 and "day" in json.loads(out)["error"]
+
+
+def test_quick_setup_and_margin_included_import(capsys, db, tmp_path):
+    code, out = run(capsys, "setup", '{"kcal": 2200, "protein_g": 180, "timezone": "America/Chicago", '
+                                     '"goal": "cut"}', "--db", db)
+    assert code == 0 and json.loads(out)["data"]["margin_pct"] == 10
+    p = tmp_path / "old.csv"
+    p.write_text("date,meal,food,calories,protein\n2026-12-15,lunch,bowl,1100,50\n", encoding="utf-8")
+    code, out = run(capsys, "import_csv", "--file", str(p), "--margin-included", "--db", db)
+    assert code == 0
+    code, out = run(capsys, "get_status", '{"date": "2026-12-15"}', "--db", db)
+    assert json.loads(out)["data"]["kcal_counted"] == 1100.0

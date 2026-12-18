@@ -11,18 +11,19 @@ from pathlib import Path
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS profiles (
     user_id        INTEGER PRIMARY KEY,
-    sex            TEXT NOT NULL,
-    age            INTEGER NOT NULL,
-    height_cm      REAL NOT NULL,
-    weight_kg      REAL NOT NULL,
+    sex            TEXT,
+    age            INTEGER,
+    height_cm      REAL,
+    weight_kg      REAL,
     goal_weight_kg REAL,
     body_fat_pct   REAL,
-    activity_level TEXT NOT NULL,
-    goal           TEXT NOT NULL,
+    activity_level TEXT,
+    goal           TEXT,
     pace_kg_per_week REAL,
     experience     TEXT NOT NULL DEFAULT 'beginner',
     timezone       TEXT NOT NULL DEFAULT 'UTC',
-    updated_at     TEXT NOT NULL
+    updated_at     TEXT NOT NULL,
+    activity_step_down INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS preferences (
@@ -107,6 +108,24 @@ CREATE TABLE IF NOT EXISTS body_checkins (
 CREATE INDEX IF NOT EXISTS idx_body_user_date ON body_checkins (user_id, local_date);
 """
 
+SCHEMA_PROFILES = """CREATE TABLE IF NOT EXISTS profiles (
+    user_id        INTEGER PRIMARY KEY,
+    sex            TEXT,
+    age            INTEGER,
+    height_cm      REAL,
+    weight_kg      REAL,
+    goal_weight_kg REAL,
+    body_fat_pct   REAL,
+    activity_level TEXT,
+    goal           TEXT,
+    pace_kg_per_week REAL,
+    experience     TEXT NOT NULL DEFAULT 'beginner',
+    timezone       TEXT NOT NULL DEFAULT 'UTC',
+    updated_at     TEXT NOT NULL,
+    activity_step_down INTEGER NOT NULL DEFAULT 1
+);
+"""
+
 # Columns added after the first release: (table, column, definition).
 MIGRATIONS = [
     ("profiles", "activity_step_down", "INTEGER NOT NULL DEFAULT 1"),
@@ -134,8 +153,28 @@ def connect(path: str | Path | None = None) -> sqlite3.Connection:
         cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
         if column not in cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+    _relax_profiles(conn)
     conn.commit()
     return conn
+
+
+PROFILE_COLUMNS = ("user_id, sex, age, height_cm, weight_kg, goal_weight_kg, body_fat_pct, activity_level, "
+                   "goal, pace_kg_per_week, experience, timezone, updated_at, activity_step_down")
+
+
+def _relax_profiles(conn: sqlite3.Connection) -> None:
+    """Databases from the first release require body stats (NOT NULL).
+    Quick setup stores targets without them, so rebuild the table once."""
+    info = {r["name"]: r["notnull"] for r in conn.execute("PRAGMA table_info(profiles)")}
+    if not info.get("sex"):
+        return
+    conn.executescript(
+        "BEGIN;"
+        + SCHEMA_PROFILES.replace("CREATE TABLE IF NOT EXISTS profiles", "CREATE TABLE profiles_new")
+        + f"INSERT INTO profiles_new ({PROFILE_COLUMNS}) SELECT {PROFILE_COLUMNS} FROM profiles;"
+        "DROP TABLE profiles;"
+        "ALTER TABLE profiles_new RENAME TO profiles;"
+        "COMMIT;")
 
 
 def row_to_dict(row: sqlite3.Row | None) -> dict | None:

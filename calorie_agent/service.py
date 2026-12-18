@@ -31,30 +31,66 @@ LB_PER_KG = 2.20462
 MAX_RANGE_DAYS = 366
 
 SETUP_QUESTIONS = {
-    "required": [
-        {"field": "sex", "ask": "Sex (male/female)? Used only for the BMR formula."},
-        {"field": "age", "ask": "Age?"},
-        {"field": "height_cm or height_in", "ask": "Height?"},
-        {"field": "weight_kg or weight_lb", "ask": "Current weight?"},
-        {"field": "activity_level", "ask": "How active are you? " + "; ".join(
-            f"{k}: {v[1]}" for k, v in tg.ACTIVITY_FACTORS.items())},
-        {"field": "goal", "ask": "Goal: cut (lose fat), maintain, or gain?"},
-        {"field": "timezone", "ask": "Where are you? (store an IANA timezone, e.g. America/Chicago)"},
-    ],
-    "optional": [
-        {"field": "pace_kg_per_week", "ask": "Only if the user has a pace in mind; it is a reference, "
-                                             "not a promise. Default: start ~500 kcal/day below estimated "
-                                             "maintenance and judge by the weight trend."},
-        {"field": "goal_weight_kg or goal_weight_lb", "ask": "Goal weight, if you have one?"},
-        {"field": "body_fat_pct", "ask": "Body fat %, if you know it?"},
-        {"field": "experience", "ask": "Have you tracked calories seriously before? For how long? "
-                                       "(store 'beginner' or 'experienced')"},
-        {"field": "reminders", "ask": "When do you usually eat? Reminders default to lunch 12:30, "
-                                      "dinner 18:30 and an evening wrap-up at 21:30."},
-        {"field": "review_frequency", "ask": "How often do you want a review? daily, weekly, "
-                                             "monthly, none, or on_request."},
-    ],
+    "quick_setup": {
+        "for": "users who already know their numbers (experienced): skip the body questions",
+        "required": ["kcal", "protein_g", "timezone (IANA, e.g. America/Chicago)"],
+        "optional": ["carb_g", "fat_g (default 25% of kcal)", "goal (cut/maintain/gain)",
+                     "margin_pct (e.g. 10 while cutting)", "reminders", "review_frequency"],
+    },
+    "full_setup": {
+        "required": [
+            {"field": "sex", "ask": "Sex (male/female)? Used only for the BMR formula."},
+            {"field": "age", "ask": "Age?"},
+            {"field": "height_cm or height_in", "ask": "Height?"},
+            {"field": "weight_kg or weight_lb", "ask": "Current weight?"},
+            {"field": "activity_level", "ask": "How active are you? " + "; ".join(
+                f"{k}: {v[1]}" for k, v in tg.ACTIVITY_FACTORS.items())},
+            {"field": "goal", "ask": "Goal: cut (lose fat), maintain, or gain?"},
+            {"field": "timezone", "ask": "Where are you? (store an IANA timezone, e.g. America/Chicago)"},
+        ],
+        "optional": [
+            {"field": "pace_kg_per_week", "ask": "Only if the user has a pace in mind; it is a reference, "
+                                                 "not a promise. Default: start ~500 kcal/day below estimated "
+                                                 "maintenance and judge by the weight trend."},
+            {"field": "goal_weight_kg or goal_weight_lb", "ask": "Goal weight, if you have one?"},
+            {"field": "body_fat_pct", "ask": "Body fat %, if you know it?"},
+            {"field": "experience", "ask": "Have you tracked calories seriously before? For how long? "
+                                           "(store 'beginner' or 'experienced')"},
+            {"field": "reminders", "ask": "When do you usually eat? Reminders default to lunch 12:30, "
+                                          "dinner 18:30 and an evening wrap-up at 21:30."},
+            {"field": "review_frequency", "ask": "How often do you want a review? daily, weekly, "
+                                                 "monthly, none, or on_request."},
+        ],
+    },
 }
+
+SETUP_FIELDS = {"sex", "age", "height_cm", "weight_kg", "goal_weight_kg", "body_fat_pct", "activity_level",
+                "goal", "timezone", "pace_kg_per_week", "experience", "reminders", "review_frequency",
+                "margin_pct", "protein_g_per_kg", "activity_step_down", "kcal", "protein_g", "carb_g", "fat_g"}
+
+ITEM_FIELDS = {"food", "servings", "name", "qty", "kcal", "protein_g", "carb_g", "fat_g", "source",
+               "assumption", "margin_included"}
+# Field names other agents commonly guess. Anything else is rejected, never silently dropped.
+ITEM_ALIASES = {
+    "calories": "kcal", "calorie": "kcal", "cal": "kcal", "cals": "kcal", "kcals": "kcal",
+    "energy_kcal": "kcal",
+    "protein": "protein_g", "proteins": "protein_g", "protein_grams": "protein_g",
+    "carbs": "carb_g", "carbs_g": "carb_g", "carb": "carb_g", "carbohydrate": "carb_g",
+    "carbohydrates": "carb_g", "carbohydrate_g": "carb_g", "carbohydrates_g": "carb_g",
+    "fat": "fat_g", "fats": "fat_g", "fats_g": "fat_g", "total_fat": "fat_g",
+    "item": "name", "food_name": "name", "description": "name",
+    "quantity": "qty", "amount": "qty", "portion": "qty", "serving": "qty",
+}
+
+
+def _nonneg(field: str, value: Any, lo: float = 0, hi: float = 10000) -> float:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{field} must be a number, got {value!r}") from None
+    if not lo <= v <= hi:
+        raise ValueError(f"{field} must be between {lo:g} and {hi:g}, got {v:g}")
+    return v
 
 
 def _resp(data: Any, guidance: list[str] | None = None, nxt: list[str] | None = None) -> dict:
@@ -79,6 +115,46 @@ def _parse_date(value: str) -> date:
         return date.fromisoformat(value)
     except (TypeError, ValueError):
         raise ValueError(f"date must be YYYY-MM-DD, got {value!r}") from None
+
+
+CSV_HEADER_ALIASES = {
+    "date": "date", "day": "date", "logged_on": "date",
+    "time": "time",
+    "meal_type": "meal_type", "meal": "meal_type", "mealtype": "meal_type",
+    "entry_id": "entry_id",
+    "item": "item", "name": "item", "food": "item", "food_name": "item", "description": "item",
+    "kcal": "kcal", "calories": "kcal", "calorie": "kcal", "cal": "kcal", "kcals": "kcal",
+    "energy": "kcal", "energy_kcal": "kcal",
+    "protein_g": "protein_g", "protein": "protein_g", "protein_(g)": "protein_g",
+    "carb_g": "carb_g", "carbs": "carb_g", "carbs_g": "carb_g", "carbohydrates": "carb_g",
+    "carbs_(g)": "carb_g",
+    "fat_g": "fat_g", "fat": "fat_g", "fats": "fat_g", "fat_(g)": "fat_g",
+    "qty": "qty", "quantity": "qty", "amount": "qty", "serving": "qty",
+    "source": "source", "assumption": "assumption", "raw_text": "raw_text", "notes": "raw_text",
+    "note": "raw_text",
+}
+MEAL_SYNONYMS = {"supper": "dinner", "brunch": "lunch", "snacks": "snack", "dessert": "snack",
+                 "breakfasts": "breakfast", "lunches": "lunch", "dinners": "dinner"}
+
+
+def _parse_any_date(value: str, line: int) -> date:
+    v = value.strip()[:10] if re.match(r"\d{4}-\d{2}-\d{2}", value.strip()) else value.strip()
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%Y/%m/%d", "%m/%d/%y"):
+        try:
+            return datetime.strptime(v, fmt).date()
+        except ValueError:
+            pass
+    raise ValueError(f"line {line}: date {value!r} not recognized (use YYYY-MM-DD)")
+
+
+def _normalize_meal(value: str) -> tuple[str, str | None]:
+    v = value.strip().lower()
+    v = MEAL_SYNONYMS.get(v, v)
+    if v in MEAL_TYPES:
+        return v, None
+    if not v:
+        return "snack", "no meal type in the source log; recorded as snack"
+    return "snack", f"meal type {value!r} recorded as snack"
 
 
 class Tracker:
@@ -133,6 +209,10 @@ class Tracker:
             (self.user_id, self._today().isoformat(), int(t["kcal"]), int(t["protein_g"]),
              int(t["carb_g"]), int(t["fat_g"]), source, note, self._clock().isoformat()))
 
+    def _is_beginner(self) -> bool:
+        p = self._profile()
+        return not p or p["experience"] == "beginner"
+
     def _style_guidance(self) -> list[str]:
         p = self._profile()
         if p and p["experience"] == "experienced":
@@ -172,6 +252,10 @@ class Tracker:
         return out
 
     def _suggest_from_profile(self, p: dict, protein_g_per_kg: float | None = None) -> tg.Suggestion:
+        missing = [k for k in ("sex", "age", "height_cm", "weight_kg", "activity_level", "goal") if not p.get(k)]
+        if missing:
+            raise ValueError(f"suggested targets need body stats; missing: {missing}. Add them with "
+                             "update_settings, or keep setting targets directly.")
         return tg.suggest(sex=p["sex"], age=int(p["age"]), height_cm=float(p["height_cm"]),
                           weight_kg=float(p["weight_kg"]), activity_level=p["activity_level"],
                           goal=p["goal"], pace_kg_per_week=p.get("pace_kg_per_week"),
@@ -183,7 +267,9 @@ class Tracker:
         if not answers:
             existing = self._profile()
             data = {"questions": SETUP_QUESTIONS}
-            guidance = ["Ask these like a coach's first meeting: a few at a time, conversational.",
+            guidance = ["First ask: do you already know your calorie and protein targets? If yes, use quick "
+                        "setup (kcal, protein_g, timezone; no body stats). Otherwise use full setup.",
+                        "Ask like a coach's first meeting: a few questions at a time, conversational.",
                         "Convert nothing yourself: pass height_in/weight_lb if the user uses imperial units."]
             if existing:
                 data["already_set_up"] = self.settings()["data"]
@@ -192,12 +278,30 @@ class Tracker:
             return _resp(data, guidance, ["Call setup again with the answers."])
 
         a = self._normalize_body(answers)
-        missing = [f for f in ("sex", "age", "height_cm", "weight_kg", "activity_level", "goal")
-                   if a.get(f) in (None, "")]
-        if missing:
-            raise ValueError(f"missing required answers: {missing}")
-        tz_name = self._check_tz(a.get("timezone") or "UTC")
-        experience = a.get("experience", "beginner")
+        unknown = set(a) - SETUP_FIELDS
+        if unknown:
+            raise ValueError(f"unknown setup fields: {sorted(unknown)}; allowed: {sorted(SETUP_FIELDS)}")
+        if not a.get("timezone"):
+            raise ValueError("timezone is required (IANA name like America/Chicago); ask where the user is. "
+                             "Without it meals can land on the wrong day.")
+        tz_name = self._check_tz(a["timezone"])
+        stats = ("sex", "age", "height_cm", "weight_kg", "activity_level")
+        has_stats = all(a.get(f) not in (None, "") for f in stats)
+        quick = a.get("kcal") is not None
+        if not quick and not has_stats:
+            missing = [f for f in stats if a.get(f) in (None, "")]
+            raise ValueError("either quick setup (kcal, protein_g, timezone) or full setup; full setup is "
+                             f"missing: {missing}")
+        if not quick and not a.get("goal"):
+            raise ValueError("goal is required for full setup: cut, maintain or gain")
+        goal = a.get("goal")
+        if goal is not None and goal not in tg.GOALS:
+            raise ValueError(f"goal must be one of {list(tg.GOALS)}")
+        if a.get("sex") is not None and str(a["sex"]).lower() not in tg.MIN_KCAL:
+            raise ValueError("sex must be 'male' or 'female'")
+        if a.get("activity_level") is not None and a["activity_level"] not in tg.ACTIVITY_FACTORS:
+            raise ValueError(f"activity_level must be one of {tg.ACTIVITY_ORDER}")
+        experience = a.get("experience", "experienced" if quick else "beginner")
         if experience not in EXPERIENCE:
             raise ValueError(f"experience must be one of {list(EXPERIENCE)}")
         review = a.get("review_frequency", "weekly")
@@ -205,17 +309,39 @@ class Tracker:
             raise ValueError(f"review_frequency must be one of {list(REVIEW_FREQUENCIES)}")
         reminders = self._check_reminders(a.get("reminders") or DEFAULT_REMINDERS)
 
+        def num(key, cast=float):
+            v = a.get(key)
+            return None if v in (None, "") else cast(v)
+
         profile = {
-            "sex": str(a["sex"]).lower(), "age": int(a["age"]),
-            "height_cm": _r1(float(a["height_cm"])), "weight_kg": _r1(float(a["weight_kg"])),
-            "goal_weight_kg": _r1(float(a["goal_weight_kg"])) if a.get("goal_weight_kg") else None,
-            "body_fat_pct": float(a["body_fat_pct"]) if a.get("body_fat_pct") else None,
-            "activity_level": a["activity_level"], "goal": a["goal"],
-            "pace_kg_per_week": float(a["pace_kg_per_week"]) if a.get("pace_kg_per_week") is not None else None,
+            "sex": str(a["sex"]).lower() if a.get("sex") else None, "age": num("age", int),
+            "height_cm": _r1(num("height_cm")) if num("height_cm") else None,
+            "weight_kg": _r1(num("weight_kg")) if num("weight_kg") else None,
+            "goal_weight_kg": _r1(num("goal_weight_kg")) if num("goal_weight_kg") else None,
+            "body_fat_pct": num("body_fat_pct"), "activity_level": a.get("activity_level"), "goal": goal,
+            "pace_kg_per_week": num("pace_kg_per_week"),
             "activity_step_down": 0 if a.get("activity_step_down") is False else 1,
         }
-        sug = self._suggest_from_profile(profile, a.get("protein_g_per_kg"))
-        margin = float(a["margin_pct"]) if a.get("margin_pct") is not None else sug.margin_pct
+        sug = self._suggest_from_profile(profile, a.get("protein_g_per_kg")) if has_stats and goal else None
+
+        if quick:
+            kcal = _nonneg("kcal", a["kcal"], 800, 10000)
+            if a.get("protein_g") is not None:
+                protein = _nonneg("protein_g", a["protein_g"], 0, 600)
+            elif profile["weight_kg"]:
+                protein = profile["weight_kg"] * tg.PROTEIN_G_PER_KG.get(goal or "maintain", 1.6)
+            else:
+                raise ValueError("protein_g is required for quick setup")
+            fat = _nonneg("fat_g", a["fat_g"], 0, 400) if a.get("fat_g") is not None else kcal * tg.FAT_SHARE / 9
+            carb = (_nonneg("carb_g", a["carb_g"], 0, 1500) if a.get("carb_g") is not None
+                    else max(0.0, (kcal - protein * 4 - fat * 9) / 4))
+            target = {"kcal": round(kcal), "protein_g": round(protein), "carb_g": round(carb), "fat_g": round(fat)}
+            source = "user"
+        else:
+            target = {"kcal": sug.kcal, "protein_g": sug.protein_g, "carb_g": sug.carb_g, "fat_g": sug.fat_g}
+            source = "suggested"
+        default_margin = tg.DEFAULT_MARGIN_PCT[goal] if goal else 0.0
+        margin = _nonneg("margin_pct", a["margin_pct"], 0, 50) if a.get("margin_pct") is not None else default_margin
 
         now = self._clock().isoformat()
         with self.conn:
@@ -231,38 +357,50 @@ class Tracker:
                 "INSERT OR REPLACE INTO preferences (user_id, margin_pct, review_frequency, unprompted_tips, reminders) "
                 "VALUES (?,?,?,?,?)",
                 (self.user_id, margin, review, 1 if experience == "beginner" else 0, json.dumps(reminders)))
-            self._insert_target({"kcal": sug.kcal, "protein_g": sug.protein_g,
-                                 "carb_g": sug.carb_g, "fat_g": sug.fat_g}, "suggested")
+            self._insert_target(target, source)
 
-        data = {
-            "targets": {"kcal": sug.kcal, "protein_g": sug.protein_g, "carb_g": sug.carb_g,
-                        "fat_g": sug.fat_g},
-            "estimates": {"bmr": sug.bmr, "maintenance_start": sug.tdee,
-                          "maintenance_calculator_reference": sug.tdee_reference,
-                          "activity_reported": sug.activity_reported,
-                          "activity_applied": sug.activity_applied,
-                          "reference_pace_kg_per_week": sug.reference_pace_kg_per_week},
-            "margin_pct": margin, "reasons": sug.reasons, "warnings": sug.warnings,
-            "reminders": reminders, "review_frequency": review, "experience": experience,
-            "timezone": tz_name,
-        }
-        guidance = [
-            "Show the targets with a one-line reason each, then ask: accept, or adjust?",
-            "Present them as a starting point, not a promise. Say plainly: everyone's body is "
-            "different; after a few weeks of logging and weekly weigh-ins, the trend shows the real "
-            "maintenance number and we adjust from that.",
-            "Targets and the margin are suggestions. If the user wants different numbers, "
-            "call update_settings and respect them without arguing.",
-        ]
+        data = {"mode": "quick" if quick else "full", "targets": target, "margin_pct": margin, "goal": goal,
+                "reminders": reminders, "review_frequency": review, "experience": experience,
+                "timezone": tz_name}
+        if sug:
+            data["estimates"] = {"bmr": sug.bmr, "maintenance_start": sug.tdee,
+                                 "maintenance_calculator_reference": sug.tdee_reference,
+                                 "activity_reported": sug.activity_reported,
+                                 "activity_applied": sug.activity_applied,
+                                 "reference_pace_kg_per_week": sug.reference_pace_kg_per_week}
+            data["reasons"], data["warnings"] = sug.reasons, sug.warnings
+        if quick:
+            guidance = ["Quick setup: confirm the user's own targets in one line and start logging. "
+                        "Do not lecture or re-derive their numbers."]
+            if sug:
+                guidance.append(f"For reference only, the formula would suggest {sug.kcal} kcal / "
+                                f"{sug.protein_g} g protein. Mention it once at most.")
+            if goal is None and a.get("margin_pct") is None:
+                guidance.append("Ask once whether they want a margin on logged calories (e.g. +10% while "
+                                "cutting) and whether they are cutting, maintaining or gaining; save with "
+                                "update_settings.")
+        else:
+            guidance = [
+                "Show the targets with a one-line reason each, then ask: accept, or adjust?",
+                "Present them as a starting point, not a promise. Say plainly: everyone's body is "
+                "different; after a few weeks of logging and weekly weigh-ins, the trend shows the real "
+                "maintenance number and we adjust from that.",
+                "Targets and the margin are suggestions. If the user wants different numbers, "
+                "call update_settings and respect them without arguing.",
+            ]
         if margin:
             guidance.append(f"Explain the +{margin:g}% margin once: it rounds logged calories up because "
                             "estimates usually run low. It applies to calories only, never to protein.")
         nxt = ["Create recurring reminders in your own scheduler at: " +
                ", ".join(f"{k} {v}" for k, v in reminders.items()) +
                f" ({tz_name}). Before each one, call get_status and skip it if that meal is logged.",
-               "Offer to save the user's staple foods with food_library.",
-               "Ask the user to weigh in 1-2 times a week (morning, after the bathroom) and log it with "
-               "log_body; activity can be logged by sending a fitness app screenshot."]
+               "Offer to save the user's staple foods with food_library."]
+        if experience == "beginner":
+            nxt.append("Ask the user to weigh in 1-2 times a week (morning, after the bathroom) and log it "
+                       "with log_body; activity can be logged by sending a fitness app screenshot.")
+        else:
+            nxt.append("Weigh-ins and activity screenshots are optional for this user; accept them when "
+                       "offered, do not ask for them.")
         return _resp(data, guidance, nxt)
 
     # ---------------------------------------------------------------- settings
@@ -288,7 +426,7 @@ class Tracker:
             "kcal", "protein_g", "carb_g", "fat_g", "margin_pct", "review_frequency", "unprompted_tips",
             "reminders", "experience", "timezone", "weight_kg", "goal_weight_kg", "body_fat_pct", "age",
             "height_cm", "activity_level", "goal", "pace_kg_per_week", "recompute_targets", "note",
-            "activity_step_down"}
+            "activity_step_down", "sex"}
         if unknown:
             raise ValueError(f"unknown settings: {sorted(unknown)}")
         guidance: list[str] = []
@@ -296,7 +434,7 @@ class Tracker:
             # profile fields
             prof_fields = ("weight_kg", "goal_weight_kg", "body_fat_pct", "age", "height_cm",
                            "activity_level", "goal", "pace_kg_per_week", "experience", "timezone",
-                           "activity_step_down")
+                           "activity_step_down", "sex")
             prof_changes = {k: c[k] for k in prof_fields if k in c}
             if "activity_step_down" in prof_changes:
                 prof_changes["activity_step_down"] = 1 if prof_changes["activity_step_down"] else 0
@@ -308,6 +446,10 @@ class Tracker:
                 raise ValueError(f"experience must be one of {list(EXPERIENCE)}")
             if "timezone" in prof_changes:
                 self._check_tz(prof_changes["timezone"])
+            if "sex" in prof_changes:
+                prof_changes["sex"] = str(prof_changes["sex"]).lower()
+                if prof_changes["sex"] not in tg.MIN_KCAL:
+                    raise ValueError("sex must be 'male' or 'female'")
             if prof_changes:
                 sets = ", ".join(f"{k}=?" for k in prof_changes)
                 self.conn.execute(f"UPDATE profiles SET {sets}, updated_at=? WHERE user_id=?",
@@ -437,18 +579,42 @@ class Tracker:
 
     # ----------------------------------------------------------------- logging
 
-    def _resolve_items(self, items: list[dict]) -> list[dict]:
+    def _normalize_item(self, it: dict) -> tuple[dict, list[str]]:
+        if not isinstance(it, dict):
+            raise ValueError("each item must be an object")
+        out: dict = {}
+        renamed: list[str] = []
+        for k, v in it.items():
+            key = k.strip().lower() if isinstance(k, str) else k
+            if key in ITEM_FIELDS:
+                canon = key
+            elif key in ITEM_ALIASES:
+                canon = ITEM_ALIASES[key]
+                renamed.append(f"{k}->{canon}")
+            else:
+                raise ValueError(f"unknown item field {k!r}. Allowed: {sorted(ITEM_FIELDS)}")
+            if canon in out and v is not None and out[canon] is not None:
+                raise ValueError(f"item gives {canon} twice (as {k!r} and another name)")
+            if v is not None or canon not in out:
+                out[canon] = v
+        return out, renamed
+
+    def _resolve_items(self, items: list[dict], margin_note: list[str] | None = None) -> list[dict]:
         if not items:
             raise ValueError("items must not be empty")
+        margin = self._prefs()["margin_pct"]
         out = []
-        for it in items:
+        for raw_it in items:
+            it, renamed = self._normalize_item(raw_it)
+            if renamed and margin_note is not None:
+                margin_note.append("Field names normalized: " + ", ".join(renamed))
             if it.get("food"):
                 f = self._find_food(it["food"])
                 if not f:
                     close = [d["name"] for d in self._search_foods(it["food"].split()[0])][:5]
                     raise ValueError(f"no saved food named {it['food']!r}. Close matches: {close}. "
                                      "Give macros instead, or save it first.")
-                n = float(it.get("servings", 1))
+                n = _nonneg("servings", it.get("servings") if it.get("servings") is not None else 1, 0.01, 100)
                 out.append({"name": f["name"], "qty": f"{n:g} x {f['serving_desc']}",
                             "kcal": _r1(f["kcal"] * n), "protein_g": _r1(f["protein_g"] * n),
                             "carb_g": _r1(f["carb_g"] * n), "fat_g": _r1(f["fat_g"] * n),
@@ -456,13 +622,20 @@ class Tracker:
                 continue
             if not it.get("name") or it.get("kcal") is None:
                 raise ValueError("each item needs name and kcal, or food (a saved food name) and servings")
-            src = it.get("source", "estimate")
+            src = it.get("source") or "estimate"
             if src not in SOURCES:
                 raise ValueError(f"source must be one of {list(SOURCES)}")
-            out.append({"name": it["name"], "qty": it.get("qty"),
-                        "kcal": _r1(float(it["kcal"])), "protein_g": _r1(float(it.get("protein_g", 0))),
-                        "carb_g": _r1(float(it.get("carb_g", 0))), "fat_g": _r1(float(it.get("fat_g", 0))),
-                        "source": src, "assumption": it.get("assumption")})
+            kcal = _nonneg("kcal", it["kcal"], 0, 10000)
+            assumption = it.get("assumption")
+            if it.get("margin_included") and margin:
+                kcal = kcal / (1 + margin / 100)
+                note = f"entered with the +{margin:g}% margin already included; stored without it"
+                assumption = f"{assumption}; {note}" if assumption else note
+            out.append({"name": str(it["name"]), "qty": it.get("qty"), "kcal": _r1(kcal),
+                        "protein_g": _r1(_nonneg("protein_g", it.get("protein_g") or 0, 0, 1000)),
+                        "carb_g": _r1(_nonneg("carb_g", it.get("carb_g") or 0, 0, 2000)),
+                        "fat_g": _r1(_nonneg("fat_g", it.get("fat_g") or 0, 0, 1000)),
+                        "source": src, "assumption": assumption})
         return out
 
     def _resolve_time(self, eaten_at: str | None, meal_type: str) -> datetime:
@@ -480,13 +653,26 @@ class Tracker:
         return dt.replace(tzinfo=tz) if dt.tzinfo is None else dt.astimezone(tz)
 
     def log_meal(self, meal_type: str, items: list[dict], raw_text: str | None = None,
-                 eaten_at: str | None = None, agent_name: str | None = None) -> dict:
+                 eaten_at: str | None = None, agent_name: str | None = None,
+                 allow_duplicate: bool = False) -> dict:
         self._require_profile()
         if meal_type not in MEAL_TYPES:
             raise ValueError(f"meal_type must be one of {list(MEAL_TYPES)}")
-        resolved = self._resolve_items(items)
+        notes: list[str] = []
+        resolved = self._resolve_items(items, notes)
         when = self._resolve_time(eaten_at, meal_type)
         tot = {k: _r1(sum(i[k] for i in resolved)) for k in ("kcal", "protein_g", "carb_g", "fat_g")}
+        if not allow_duplicate:
+            names = sorted(i["name"].lower() for i in resolved)
+            for row in self.conn.execute(
+                    "SELECT id, items, kcal FROM meal_entries WHERE user_id=? AND deleted=0 AND local_date=? "
+                    "AND meal_type=?", (self.user_id, when.date().isoformat(), meal_type)).fetchall():
+                same_names = sorted(i["name"].lower() for i in json.loads(row["items"])) == names
+                if same_names and abs(row["kcal"] - tot["kcal"]) < 0.05:
+                    raise ValueError(
+                        f"looks like a duplicate of entry {row['id']} ({meal_type} on {when.date()}, same items "
+                        f"and {tot['kcal']:g} kcal); nothing was logged. If the user really ate it twice, "
+                        "log again with allow_duplicate=true.")
         with self.conn:
             cur = self.conn.execute(
                 "INSERT INTO meal_entries (user_id, eaten_at, local_date, meal_type, raw_text, items, kcal, "
@@ -500,7 +686,7 @@ class Tracker:
                  "items": resolved, "total": tot, "kcal_counted": _r1(tot["kcal"] * (1 + margin / 100))}
         guidance = ["Reply: this meal (kcal counted, protein) -> today's total and what's left -> "
                     "protein left. One clarifying question only if a calorie-dense detail is unknown."]
-        guidance += self._style_guidance()
+        guidance += self._style_guidance() + notes
         if day["over_kcal"] > 0:
             guidance.append(f"Today is {round(day['over_kcal'])} kcal over target. Say so plainly.")
         return _resp({"entry": entry, "day": day}, guidance, self._next_for_day(day))
@@ -695,7 +881,7 @@ class Tracker:
         for d_str in sorted(by_day):
             d = self._day(_parse_date(d_str), by_day[d_str])
             t = d["target"]
-            if p["goal"] == "cut":
+            if p["goal"] in ("cut", None):
                 on = d["kcal_counted"] <= t["kcal"]
             elif p["goal"] == "gain":
                 on = d["kcal_counted"] >= t["kcal"]
@@ -772,7 +958,7 @@ class Tracker:
         acts = self._activity(start_d, end_d)
         if len(acts) < 3:
             return {"status": "not_enough_data", "days_with_activity": len(acts),
-                    "guidance": [] if acts else [
+                    "guidance": [] if acts or not self._is_beginner() else [
                         "No activity logged. Optional: a watch or fitness app screenshot now and then "
                         "adds a second signal besides weight."]}
         cut = (end_d - timedelta(days=6)).isoformat()
@@ -816,8 +1002,9 @@ class Tracker:
         guidance: list[str] = []
         if len(weights) < 2:
             out["status"] = "not_enough_weigh_ins"
-            guidance.append("No weight trend yet (fewer than 2 weigh-ins). Encourage 1-2 weigh-ins a week; "
-                            "the trend is how the user learns how their body responds.")
+            guidance.append("No weight trend yet (fewer than 2 weigh-ins). " + (
+                "Encourage 1-2 weigh-ins a week; the trend is how the user learns how their body responds."
+                if self._is_beginner() else "Weigh-ins are optional for this user; do not push."))
             out["guidance"] = guidance
             return out
         d0 = _parse_date(weights[0]["local_date"])
@@ -864,44 +1051,88 @@ class Tracker:
 
     # ------------------------------------------------------------------ import
 
-    def import_csv(self, csv_text: str) -> dict:
-        """Import an items CSV made by export_csv (e.g. moving to another
-        agent's computer). Entries already present (same day, time, meal and
-        calories) are skipped, so importing twice is safe."""
+    def import_csv(self, csv_text: str, margin_included: bool = False) -> dict:
+        """Import a meal log CSV: this program's own export, or another log
+        (e.g. one an agent kept before). Needs at least a date and a calories
+        column; common column names are recognized (see CSV_HEADER_ALIASES).
+        A daily CSV with weight/activity restores body data. Entries already
+        present are skipped, so importing twice is safe. margin_included: the
+        calorie values already contain the user's margin; it is removed so it
+        is not applied twice."""
         self._require_profile()
-        reader = csv.DictReader(io.StringIO(csv_text))
+        reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")))
         if reader.fieldnames and {"date", "weight_kg", "active_kcal", "steps"} <= set(reader.fieldnames):
             return self._import_daily_body(reader)
-        need = {"date", "time", "meal_type", "entry_id", "item", "kcal"}
-        if not reader.fieldnames or not need <= set(reader.fieldnames):
-            raise ValueError(f"not an items CSV from export_csv; columns needed: {sorted(need)}")
-        groups: dict[tuple[str, str], list[dict]] = {}
-        for row in reader:
-            groups.setdefault((row["date"], row["entry_id"]), []).append(row)
+        if not reader.fieldnames:
+            raise ValueError("the CSV is empty")
+        colmap: dict[str, str] = {}
+        for h in reader.fieldnames:
+            key = (h or "").strip().lower().replace(" ", "_")
+            canon = CSV_HEADER_ALIASES.get(key)
+            if canon and canon not in colmap.values():
+                colmap[h] = canon
+        if not {"date", "kcal"} <= set(colmap.values()):
+            raise ValueError("need at least a date column and a calories column (kcal/calories); found "
+                             f"{reader.fieldnames}")
+        margin = self._prefs()["margin_pct"]
+        groups: dict[tuple, list[dict]] = {}
+        order: list[tuple] = []
+        for n, raw in enumerate(reader, start=2):
+            row = {colmap[k]: (v or "").strip() for k, v in raw.items() if k in colmap}
+            if not row.get("date") and not row.get("kcal"):
+                continue
+            d = _parse_any_date(row.get("date", ""), n)
+            meal, meal_note = _normalize_meal(row.get("meal_type", ""))
+            key = (d.isoformat(), row["entry_id"]) if row.get("entry_id") else (
+                d.isoformat(), meal, row.get("time", ""))
+            if key not in groups:
+                groups[key] = []
+                order.append(key)
+            groups[key].append({**row, "_date": d, "_meal": meal, "_meal_note": meal_note, "_line": n})
         imported = skipped = 0
-        for (_, _), rows in sorted(groups.items(), key=lambda kv: (kv[1][0]["date"], kv[1][0]["time"])):
+        notes: list[str] = []
+        for key in sorted(order, key=lambda k: (k[0], groups[k][0].get("time", ""))):
+            rows = groups[key]
             first = rows[0]
-            items = [{"name": r["item"], "qty": r.get("qty") or None, "kcal": float(r["kcal"]),
-                      "protein_g": float(r.get("protein_g") or 0), "carb_g": float(r.get("carb_g") or 0),
-                      "fat_g": float(r.get("fat_g") or 0),
-                      "source": r.get("source") if r.get("source") in SOURCES else "estimate",
-                      "assumption": r.get("assumption") or None} for r in rows]
-            eaten_at = f"{first['date']}T{first['time'] or DEFAULT_MEAL_TIME.get(first['meal_type'], '12:00')}"
-            when = self._resolve_time(eaten_at, first["meal_type"])
-            total = _r1(sum(i["kcal"] for i in items))
+            items = []
+            for r in rows:
+                assumption = r.get("assumption") or None
+                if r["_meal_note"]:
+                    assumption = f"{assumption}; {r['_meal_note']}" if assumption else r["_meal_note"]
+                try:
+                    kcal = float(r["kcal"])
+                except ValueError:
+                    raise ValueError(f"line {r['_line']}: calories {r['kcal']!r} is not a number") from None
+                items.append({"name": r.get("item") or "imported item", "qty": r.get("qty") or None,
+                              "kcal": kcal, "protein_g": r.get("protein_g") or 0,
+                              "carb_g": r.get("carb_g") or 0, "fat_g": r.get("fat_g") or 0,
+                              "source": r.get("source") if r.get("source") in SOURCES else "estimate",
+                              "assumption": assumption, "margin_included": margin_included})
+            t = first.get("time") or DEFAULT_MEAL_TIME[first["_meal"]]
+            if not re.fullmatch(r"\d{1,2}:\d{2}", t):
+                t = DEFAULT_MEAL_TIME[first["_meal"]]
+            when = self._resolve_time(f"{first['_date'].isoformat()}T{_parse_hhmm(t)}", first["_meal"])
+            resolved = self._resolve_items(items)
+            total = _r1(sum(i["kcal"] for i in resolved))
             dup = self.conn.execute(
                 "SELECT 1 FROM meal_entries WHERE user_id=? AND deleted=0 AND local_date=? AND meal_type=? "
                 "AND substr(eaten_at, 12, 5)=? AND abs(kcal-?)<0.05",
-                (self.user_id, when.date().isoformat(), first["meal_type"], when.strftime("%H:%M"),
+                (self.user_id, when.date().isoformat(), first["_meal"], when.strftime("%H:%M"),
                  total)).fetchone()
             if dup:
                 skipped += 1
                 continue
-            self.log_meal(first["meal_type"], items, first.get("raw_text") or None, when.isoformat(),
-                          "import")
+            self.log_meal(first["_meal"], resolved, first.get("raw_text") or None, when.isoformat(),
+                          "import", allow_duplicate=True)
             imported += 1
-        return _resp({"imported_entries": imported, "skipped_duplicates": skipped},
-                     [f"Tell the user: {imported} meal(s) imported, {skipped} already present."])
+        if margin_included and margin:
+            notes.append(f"Calories were stored without the +{margin:g}% margin (it was already included).")
+        elif margin:
+            notes.append(f"If these calories already included a +{margin:g}% margin, delete and re-import with "
+                         "margin_included, or the margin is applied twice.")
+        return _resp({"imported_entries": imported, "skipped_duplicates": skipped,
+                       "columns_used": {k: v for k, v in colmap.items()}},
+                     [f"Tell the user: {imported} meal(s) imported, {skipped} already present."] + notes)
 
     def _import_daily_body(self, reader: csv.DictReader) -> dict:
         """Import weigh-ins and activity from a daily CSV (export_csv kind=daily).

@@ -56,11 +56,25 @@ def test_tools_over_mcp():
             assert r.is_error
             assert "no saved food" in r.content[0].text
 
+            r = await c.call_tool("log_meal", {"meal_type": "snack", "items": [
+                {"name": "bar", "calories": 200, "carbs": 20, "protein": 20}]})
+            assert not r.is_error
+            item = _payload(r)["data"]["entry"]["items"][0]
+            assert (item["kcal"], item["carb_g"], item["protein_g"]) == (200, 20, 20)
+
+            r = await c.call_tool("log_meal", {"meal_type": "snack", "items": [
+                {"name": "bar", "kcal": 200, "carbz": 20}]})
+            assert r.is_error and "carbz" in r.content[0].text
+
+            r = await c.call_tool("log_meal", {"meal_type": "snack", "items": [
+                {"name": "bar", "kcal": 200, "carb_g": 20, "protein_g": 20}]})
+            assert r.is_error and "duplicate" in r.content[0].text
+
             r = await c.call_tool("log_body", {"active_kcal": 500, "steps": 7000})
             assert not r.is_error and _payload(r)["data"]["activity"]["steps"] == 7000
 
             st = _payload(await c.call_tool("get_status", {}))
-            assert st["data"]["meals_logged"] == ["lunch"]
+            assert st["data"]["meals_logged"] == ["lunch", "snack"]
 
             ex = _payload(await c.call_tool("export_csv", {"kind": "daily"}))
             assert ex["data"]["rows"] == 1

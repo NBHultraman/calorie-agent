@@ -63,17 +63,27 @@ python3 -m calorie_agent <command> '<JSON arguments>'
 
 ## 3. First run: setup
 
+First ask: **"Do you already know your daily calorie and protein targets?"**
+
+**Quick setup** (experienced users, or anyone with their own numbers). No body
+stats, no questionnaire:
+
 ```bash
-python3 -m calorie_agent setup
+python3 -m calorie_agent setup '{"kcal": 2200, "protein_g": 180, "timezone": "America/Chicago",
+  "goal": "cut", "margin_pct": 10}'
 ```
 
-It returns the questions. Ask them conversationally, a few at a time, then
-save the answers:
+`kcal`, `protein_g` and `timezone` are required; `carb_g`, `fat_g` (default
+25% of calories), `goal` and `margin_pct` are optional. Confirm in one line
+and start logging. For these users weigh-ins and activity are optional: log
+them when offered, do not ask for them.
+
+**Full setup** (beginners). Run `python3 -m calorie_agent setup` for the
+questions, ask them conversationally, a few at a time, then save:
 
 ```bash
 python3 -m calorie_agent setup '{"sex": "male", "age": 35, "height_in": 70, "weight_lb": 190,
-  "activity_level": "light", "goal": "cut", "timezone": "America/Chicago",
-  "experience": "experienced"}'
+  "activity_level": "light", "goal": "cut", "timezone": "America/Chicago"}'
 ```
 
 Show the suggested targets with their reasons and ask whether to accept or
@@ -83,7 +93,9 @@ adjust. Present them as a **starting point, not a promise**:
   because most people overrate it. The calculator's number is shown as a
   reference (`maintenance_calculator_reference`).
 - Any kg-per-week figure is a reference only. Every body is different; the
-  user's weight trend over the coming weeks shows their real maintenance. If the user has their own numbers:
+  user's weight trend over the coming weeks shows their real maintenance.
+
+To use the user's own numbers instead:
 
 ```bash
 python3 -m calorie_agent update_settings '{"kcal": 2200, "protein_g": 180}'
@@ -91,8 +103,19 @@ python3 -m calorie_agent update_settings '{"kcal": 2200, "protein_g": 180}'
 
 Carbs adjust automatically to keep calories on target.
 
-If the user already has a log from another agent, ask them for the CSV and
-import it after setup: `python3 -m calorie_agent import_csv --file log.csv`.
+`timezone` is always required (an IANA name such as `America/Chicago`): it
+decides which day a meal belongs to.
+
+**Existing log.** If the user already has a log (from you or another agent),
+import it after setup. Any CSV with a date column and a calories column
+works; common names for meal, food, protein, carbs and fat are recognized:
+
+```bash
+python3 -m calorie_agent import_csv --file old-log.csv
+```
+
+If those calories already include the user's margin (e.g. you logged them
+padded by +10%), add `--margin-included`, or the margin is applied twice.
 
 ## 4. Reminders
 
@@ -123,6 +146,15 @@ python3 -m calorie_agent log_meal '{"meal_type": "lunch",
 - `eaten_at`: omit for now; `"2026-12-16"` for a past day; or an ISO datetime.
 - A saved food: `{"food": "taro protein", "servings": 1}`.
 - Put anything you assumed (oil, sauce, portion) in `assumption`.
+- Item fields are exactly: `name`, `qty`, `kcal`, `protein_g`, `carb_g`,
+  `fat_g`, `source`, `assumption` (or `food` + `servings`). Common synonyms
+  (`calories`, `carbs`, `protein`, `fat`) are converted; any other field is
+  rejected with an error, so nothing is silently dropped.
+- Logging the same meal twice (same day, meal type, items and calories) is
+  refused as a duplicate. If the user really ate it twice, add
+  `"allow_duplicate": true`.
+- Calories are always **before** the margin. If you only have a padded number,
+  add `"margin_included": true` to that item.
 
 Save foods the user eats often:
 

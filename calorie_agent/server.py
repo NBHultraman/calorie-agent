@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -34,7 +34,9 @@ Source = Literal["library", "label", "restaurant", "estimate"]
 
 class MealItem(BaseModel):
     """One food in a meal. Either `food` (+ `servings`) for a saved food, or
-    `name` + `kcal` (+ macros) for anything else."""
+    `name` + `kcal` (+ macros) for anything else. Use these exact field
+    names; unknown fields are rejected so nothing is silently dropped."""
+    model_config = ConfigDict(extra="allow")
     food: str | None = Field(None, description="Name or alias of a saved food in food_library.")
     servings: float | None = Field(None, description="Servings of the saved food. Default 1.")
     name: str | None = Field(None, description="Item name, when not using a saved food.")
@@ -45,6 +47,8 @@ class MealItem(BaseModel):
     fat_g: float | None = None
     source: Source | None = Field(None, description="Where the numbers came from. Default estimate.")
     assumption: str | None = Field(None, description="What you assumed, e.g. 'cooked in 1 tbsp oil'.")
+    margin_included: bool | None = Field(None, description="True if kcal already includes the user's margin "
+                                                           "(e.g. copied from an older padded log).")
 
 
 def _items(items: list[MealItem] | None) -> list[dict] | None:
@@ -91,8 +95,15 @@ def build_server(tracker: Tracker) -> MCPServer:
         margin_pct: float | None = None,
         protein_g_per_kg: float | None = None,
         activity_step_down: bool | None = None,
+        kcal: int | None = None,
+        protein_g: int | None = None,
+        carb_g: int | None = None,
+        fat_g: int | None = None,
     ) -> dict:
         """First-time setup, like a coach's first meeting.
+
+        Quick setup for users who know their numbers: kcal, protein_g and
+        timezone (carb_g, fat_g, goal, margin_pct optional); no body stats.
 
         Call with no arguments to get the questions to ask. Then call again
         with the answers: it saves the profile and returns suggested starting
@@ -141,14 +152,18 @@ def build_server(tracker: Tracker) -> MCPServer:
 
     @mcp.tool()
     def log_meal(meal_type: MealType, items: list[MealItem], raw_text: str | None = None,
-                 eaten_at: str | None = None, agent_name: str | None = None) -> dict:
+                 eaten_at: str | None = None, agent_name: str | None = None,
+                 allow_duplicate: bool = False) -> dict:
         """Log one meal. Split it into items with calories and macros BEFORE
         any margin: the server applies the user's margin to calories.
 
         raw_text: the user's own words. eaten_at: omit for now, or
         "YYYY-MM-DD" (e.g. yesterday), or an ISO datetime. agent_name: your
-        name, e.g. "Grok". Returns the entry and today's totals."""
-        return _run(tracker.log_meal, meal_type, _items(items), raw_text, eaten_at, agent_name)
+        name, e.g. "Grok". Returns the entry and today's totals.
+        The same meal (same day, meal type, items and calories) is refused
+        as a duplicate unless allow_duplicate=true (it really was eaten twice)."""
+        return _run(tracker.log_meal, meal_type, _items(items), raw_text, eaten_at, agent_name,
+                    allow_duplicate)
 
     @mcp.tool()
     def edit_entry(entry_id: int, action: Literal["update", "delete"] = "update",
@@ -234,7 +249,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--public", action="store_true",
                     help="accept any Host header (needed behind a tunnel); the secret path still applies")
-    ap.add_argument("--db", help="SQLite file (default: data/calorie.db or $CALORIE_AGENT_DB)")
+    ap.add_argument("--db", help=f"SQLite file (default: $CALORIE_AGENT_DB or {default_db_path()})")
     args = ap.parse_args(argv)
 
     db_path = Path(args.db) if args.db else default_db_path()

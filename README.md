@@ -26,16 +26,16 @@ Tell your agent:
 [AGENTS.md](AGENTS.md) walks the agent through install, setup, reminders,
 logging, activity screenshots, weigh-ins and weekly CSV backups.
 
-Try the CLI yourself:
+Try the CLI yourself. It needs no packages on macOS or Linux:
 
-```powershell
+```bash
+git clone https://github.com/NBHultraman/calorie-agent.git
 cd calorie-agent
-.venv\Scripts\python -m calorie_agent rules
+python3 -m calorie_agent rules
+python3 -m calorie_agent setup '{"kcal": 2200, "protein_g": 180, "timezone": "America/Chicago"}'
 ```
 
-```powershell
-.venv\Scripts\python -m calorie_agent get_status
-```
+On Windows, `py -m pip install tzdata` once, then use `py -m calorie_agent ...`.
 
 ## Commands and tools
 
@@ -48,7 +48,7 @@ cd calorie-agent
 | `food_library` | Save, find, delete home recipes and staples |
 | `get_status` | Today, one day, or a date-range review |
 | `export_csv` | Item-level or daily CSV, any date range |
-| `import_csv` | CLI only: import an items CSV (duplicates skipped) |
+| `import_csv` | CLI only: import a meal log CSV (this program's or another, with date and calories columns); duplicates skipped |
 
 Every response is `{data, guidance, next}`. The rules live in
 `calorie_agent/rules.py`; the MCP server sends them as its instructions and
@@ -59,9 +59,18 @@ never inflated.
 
 ## Develop
 
+macOS / Linux:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pytest -q
+```
+
+Windows (PowerShell):
+
 ```powershell
-cd calorie-agent
-py -3.14 -m venv .venv
+py -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 ```
 
@@ -74,15 +83,14 @@ py -3.14 -m venv .venv
 **Local agent (stdio)**, e.g. Claude Code in this folder (`.mcp.json`, not
 committed) or a desktop app that launches MCP servers:
 
-```powershell
-.venv\Scripts\python -m calorie_agent.server
+```bash
+.venv/bin/python -m calorie_agent.server        # Windows: .venv\Scripts\python
 ```
 
 **Remote agent (HTTP)**, which connects to a public URL:
 
-```powershell
-cd calorie-agent
-.venv\Scripts\python -m calorie_agent.server --http --public
+```bash
+.venv/bin/python -m calorie_agent.server --http --public   # Windows: .venv\Scripts\python
 ```
 
 It prints `http://127.0.0.1:8765/mcp/<token>`. The token is created once and
@@ -90,13 +98,11 @@ saved next to the database. **The path is the password**: anyone with the
 full URL can read and write your log. Set `CALORIE_AGENT_TOKEN` to choose
 your own.
 
-To reach it from the internet, use a Cloudflare quick tunnel:
+To reach it from the internet, use a Cloudflare quick tunnel. Install
+`cloudflared` (macOS: `brew install cloudflared`; Windows:
+`winget install Cloudflare.cloudflared`; Linux: see Cloudflare's docs), then:
 
-```powershell
-winget install Cloudflare.cloudflared
-```
-
-```powershell
+```bash
 cloudflared tunnel --url http://127.0.0.1:8765
 ```
 

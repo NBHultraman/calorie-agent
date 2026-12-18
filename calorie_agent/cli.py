@@ -36,18 +36,36 @@ COMMANDS = {
     "get_status": 'Today (no args), one day {"date"}, or a review {"start", "end"} with weekly blocks '
                   'and the weight trend.',
     "export_csv": 'CSV of the log: {"start", "end", "kind": "items"|"daily"}. --out writes a file.',
-    "import_csv": "Import an items CSV from export_csv: --file path.csv (duplicates are skipped).",
+    "import_csv": "Import a meal log CSV (this program's export or another log with date and calories "
+                  "columns): --file path.csv [--margin-included]. Duplicates are skipped.",
+}
+
+
+ALLOWED_ARGS = {
+    "update_settings": None,   # validated by the tracker
+    "setup": None,             # validated by the tracker
+    "log_meal": {"meal_type", "items", "raw_text", "eaten_at", "agent_name", "allow_duplicate"},
+    "edit_entry": {"entry_id", "action", "meal_type", "items", "raw_text", "eaten_at"},
+    "food_library": {"action", "name", "query", "serving_desc", "kcal", "protein_g", "carb_g", "fat_g",
+                     "aliases", "source", "note"},
+    "log_body": {"date", "weight_kg", "weight_lb", "active_kcal", "steps", "exercise_minutes", "workouts",
+                 "source", "note", "measured_at"},
+    "get_status": {"date", "start", "end"},
+    "export_csv": {"start", "end", "kind"},
 }
 
 
 def _dispatch(t: Tracker, cmd: str, a: dict) -> dict:
+    allowed = ALLOWED_ARGS.get(cmd)
+    if allowed is not None and set(a) - allowed:
+        raise ValueError(f"unknown arguments for {cmd}: {sorted(set(a) - allowed)}; allowed: {sorted(allowed)}")
     if cmd == "setup":
         return t.setup(a or None)
     if cmd == "update_settings":
         return t.update_settings(a) if a else t.settings()
     if cmd == "log_meal":
         return t.log_meal(a.get("meal_type"), a.get("items") or [], a.get("raw_text"),
-                          a.get("eaten_at"), a.get("agent_name"))
+                          a.get("eaten_at"), a.get("agent_name"), bool(a.get("allow_duplicate")))
     if cmd == "edit_entry":
         if "entry_id" not in a:
             raise ValueError("entry_id is required")
@@ -103,6 +121,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("args", nargs="?", help="JSON object, or - to read it from stdin")
     ap.add_argument("--file", help="read the JSON arguments (or, for import_csv, the CSV) from this file")
     ap.add_argument("--out", help="export_csv: write the CSV to this file instead of the JSON output")
+    ap.add_argument("--margin-included", action="store_true",
+                    help="import_csv: the calories already include the user's margin (do not add it twice)")
     ap.add_argument("--db", help=f"SQLite file (default: $CALORIE_AGENT_DB or {default_db_path()})")
     ns = ap.parse_args(argv)
 
@@ -115,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
         if ns.command == "import_csv":
             if not ns.file:
                 raise ValueError("import_csv needs --file path.csv")
-            result = tracker.import_csv(Path(ns.file).read_text(encoding="utf-8"))
+            result = tracker.import_csv(Path(ns.file).read_text(encoding="utf-8-sig"), ns.margin_included)
         else:
             result = _dispatch(tracker, ns.command, _read_args(ns.args, ns.file))
             if ns.command == "export_csv" and ns.out:
