@@ -442,7 +442,11 @@ class Tracker:
         nxt = ["Create recurring reminders in your own scheduler at: " +
                ", ".join(f"{k} {v}" for k, v in reminders.items()) +
                f" ({tz_name}). Before each one, call get_status and skip it if that meal is logged.",
-               "Offer to save the user's staple foods with food_library."]
+               "Offer to save the user's staple foods with food_library.",
+               "Set up the weekly backup once, now: if a cloud drive (Google Drive or OneDrive) is "
+               "connected, ask one question to confirm uploading to 'Calorie Agent Backups'; otherwise say "
+               "you will send the log file weekly. Schedule it, then never mention backups again unless one "
+               "fails or the user asks."]
         if experience == "beginner":
             nxt.append("Ask the user to weigh in 1-2 times a week (morning, after the bathroom) and log it "
                        "with log_body; activity can be logged by sending a fitness app screenshot.")

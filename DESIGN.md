@@ -231,8 +231,8 @@ budget. The agent offers possible causes, never diagnoses.
 
 ### 5.6a Backups
 
-An agent's own computer can be reset, so a backup must live somewhere the
-user controls. Weekly, after the review, the agent exports both CSVs. If a
+Set up once during setup, then silent unless one fails. An agent's own
+computer can be reset, so a backup must live somewhere the user controls. Weekly, after the review, the agent exports both CSVs. If a
 cloud drive (Google Drive or OneDrive) is connected, it uploads them to
 `Calorie Agent Backups`; otherwise it sends the files in chat. `export_csv`
 and `import_csv` are the only backup format, so restoring works the same

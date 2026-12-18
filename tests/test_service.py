@@ -574,3 +574,9 @@ def test_import_padded_column_by_name(t):
     assert t.get_status(date_="2026-12-15")["data"]["kcal_counted"] == 1100.0
     d = t.import_csv("date,meal,item,kcal_before_margin\n2026-12-16,lunch,bowl,1000\n")["data"]
     assert d["calorie_column"] == "kcal_base"
+
+
+def test_setup_asks_about_backup_once(clock):
+    tr = Tracker(connect(":memory:"), clock=clock)
+    out = tr.setup({"kcal": 2200, "protein_g": 180, "timezone": "UTC"})
+    assert any("backup once" in n and "never mention backups again" in n for n in out["next"])

@@ -120,6 +120,9 @@ python3 -m calorie_agent import_csv --file old-log.csv
 If those calories already include the user's margin (e.g. you logged them
 padded by +10%), add `--margin-included`, or the margin is applied twice.
 
+**Last step of setup:** set up the weekly backup once (section 8). After that,
+never bring it up again.
+
 ## 4. Reminders
 
 `setup` returns reminder times (by default lunch 12:30, dinner 18:30 and an
@@ -245,10 +248,11 @@ them.
   goal is that the user understands their own body.
 - Charts: export a CSV and draw from it. Do not smooth over bad days.
 
-## 8. Backups (important)
+## 8. Backups (set up once, then silent)
 
-Your computer may be reset. Once a week, after the weekly review, send the
-user their log so it is never lost:
+Your computer may be reset. Set the weekly backup up **once**, during setup,
+then run it silently. Don't mention it again unless it fails or the user
+asks. Each week, after the weekly review, export both files:
 
 ```bash
 python3 -m calorie_agent export_csv '{"start": "2000-01-01"}' --out calorie-log.csv
@@ -263,13 +267,12 @@ controls:
 1. **Cloud drive (preferred).** If you have Google Drive or OneDrive
    connected, upload both files to a folder named `Calorie Agent Backups`,
    replacing last week's copies. The user can open them any time, and they
-   survive a reset. Ask once before the first upload; after that, do it
-   weekly without asking. (iCloud: few agents can reach it, so Apple users
+   survive a reset. Confirm once during setup; after that, upload weekly
+   without asking or reporting. (iCloud: few agents can reach it, so Apple users
    can use Google Drive or OneDrive, or the fallback below.)
 2. **Fallback.** If no cloud drive is connected, send both files to the user
-   in chat and tell them to keep them.
-
-Say in one line where the backup went. If your computer is reset, reinstall
+   in chat each week, with one short line ("this week's log backup") and
+   nothing more. If your computer is reset, reinstall
 (step 1), run setup again (quick setup is enough), and import both files
 with `import_csv --file ...`.
 

@@ -60,6 +60,8 @@ Respect
 - Every tool returns data, guidance and next. Follow guidance and next.
 
 Reminders
+- Set the weekly backup up once during setup; after that run it silently
+  and mention it only if it fails or the user asks.
 - Use your own scheduler for the reminder times setup returns. Before each
   reminder call get_status; skip it if that meal is already logged.
 """
