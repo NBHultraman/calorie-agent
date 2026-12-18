@@ -37,6 +37,112 @@ python3 -m calorie_agent setup '{"kcal": 2200, "protein_g": 180, "timezone": "Am
 
 On Windows, `py -m pip install tzdata` once, then use `py -m calorie_agent ...`.
 
+## Which agents can use it
+
+Most logging happens on a phone, away from a desk. Phone apps cannot run a
+program on your computer, so on a phone it works when the agent has **its
+own computer** (self-install) or connects to a **hosted URL** (MCP over
+HTTPS).
+
+| Agent | Phone | Desktop | How | Data lives |
+|---|---|---|---|---|
+| Grok Bot | yes | yes | Self-install (tested) | Grok's computer; same on phone and desktop |
+| Meta Muse | yes | web | Self-install, or a custom connector to a hosted URL (not tested yet) | Muse's computer, or your server |
+| Claude Desktop | no | yes | Local MCP server | Your computer |
+| Claude Code, Muse Code, Codex, Cursor | no | yes | Local MCP server or the CLI | Your computer |
+| ChatGPT, Claude mobile | yes | yes | Hosted URL only | Your server |
+
+Data does not sync between these: each place keeps its own log. Move it
+with `export_csv` and `import_csv`. One shared log for every device and
+agent needs a hosted server (Phase 2).
+
+### Grok Bot
+
+Tell it:
+
+> Install https://github.com/NBHultraman/calorie-agent on your computer and
+> follow its AGENTS.md to track my food.
+
+Grok's mobile and desktop apps talk to the same Grok with the same computer,
+so the log is the same on both. Updates: ask it to `git pull`.
+
+### Meta Muse
+
+Muse runs on its own Linux cloud computer, so the same message as for Grok
+should work. This is based on third-party guides and is **not tested yet**.
+Ask Muse to show the output of `python3 -m calorie_agent get_status` to
+confirm it really ran, and whether files on its computer are kept between
+conversations; if not, the weekly CSV backup in AGENTS.md matters even more.
+
+Muse can also connect to a hosted server: say in a chat that you want to add
+a custom MCP connector and give it the full URL (see
+[MCP server](#mcp-server); the secret is in the URL path, so no extra
+key is needed). A server on your own computer is not reachable from Muse
+without a public tunnel.
+
+### Claude Desktop
+
+Clone the repo and install the MCP package:
+
+```bash
+git clone https://github.com/NBHultraman/calorie-agent.git
+cd calorie-agent
+python3 -m venv .venv
+.venv/bin/python -m pip install "mcp>=2.3,<3"      # Windows: .venv\Scripts\python
+```
+
+Then add the server to Claude Desktop's config file
+(Settings > Developer > Edit Config; macOS:
+`~/Library/Application Support/Claude/claude_desktop_config.json`, Windows:
+`%APPDATA%\Claude\claude_desktop_config.json`), using your own absolute
+paths, and restart Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "calorie-agent": {
+      "command": "/Users/you/calorie-agent/.venv/bin/python",
+      "args": ["-m", "calorie_agent.server"],
+      "env": { "PYTHONPATH": "/Users/you/calorie-agent" }
+    }
+  }
+}
+```
+
+On Windows use `C:\\Users\\you\\calorie-agent\\.venv\\Scripts\\python.exe`
+(double backslashes in JSON).
+
+### Claude Code
+
+In the cloned folder, add a `.mcp.json` like the block above (same
+`mcpServers` content) and approve it when Claude Code asks. Or skip MCP and
+let it use the CLI as AGENTS.md describes.
+
+### Muse Code
+
+Muse Code reads MCP servers from the `mcpServers` block of
+`~/.config/muse/settings.json`, which must include `"schema_version": 1`
+(per third-party guides; not tested):
+
+```json
+{
+  "schema_version": 1,
+  "mcpServers": {
+    "calorie-agent": {
+      "command": "/home/you/calorie-agent/.venv/bin/python",
+      "args": ["-m", "calorie_agent.server"],
+      "env": { "PYTHONPATH": "/home/you/calorie-agent" }
+    }
+  }
+}
+```
+
+### ChatGPT and other phone apps without their own computer
+
+These need the server at a public HTTPS URL; see [MCP server](#mcp-server).
+Your computer and the tunnel must stay on. A hosted version is planned for
+Phase 2.
+
 ## Commands and tools
 
 | Name | What it does |
