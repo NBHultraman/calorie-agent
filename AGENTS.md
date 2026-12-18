@@ -108,7 +108,9 @@ decides which day a meal belongs to.
 
 **Existing log.** If the user already has a log (from you or another agent),
 import it after setup. Any CSV with a date column and a calories column
-works; common names for meal, food, protein, carbs and fat are recognized:
+works (`kcal`, `calories`, `base_kcal`, ...); common names for meal, food,
+protein, carbs and fat are recognized. A `base_kcal` (pre-margin) column is
+preferred when present; rows with no calories or macros (notes) are skipped:
 
 ```bash
 python3 -m calorie_agent import_csv --file old-log.csv
@@ -150,9 +152,9 @@ python3 -m calorie_agent log_meal '{"meal_type": "lunch",
   `fat_g`, `source`, `assumption` (or `food` + `servings`). Common synonyms
   (`calories`, `carbs`, `protein`, `fat`) are converted; any other field is
   rejected with an error, so nothing is silently dropped.
-- Logging the same meal twice (same day, meal type, items and calories) is
-  refused as a duplicate. If the user really ate it twice, add
-  `"allow_duplicate": true`.
+- Logging the same meal again within an hour (same meal type, items and
+  calories) is refused as a likely re-send. If the user really ate it twice,
+  add `"allow_duplicate": true`. The same snack hours apart is logged normally.
 - Calories are always **before** the margin. If you only have a padded number,
   add `"margin_included": true` to that item.
 

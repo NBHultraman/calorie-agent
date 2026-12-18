@@ -83,6 +83,12 @@ ITEM_ALIASES = {
 }
 
 
+def _totals(items: list[dict]) -> dict:
+    """Calories keep 2 decimals so removing and re-applying a margin does not drift."""
+    t = {k: _r1(sum(i[k] for i in items)) for k in ("protein_g", "carb_g", "fat_g")}
+    return {"kcal": round(sum(i["kcal"] for i in items), 2), **t}
+
+
 def _nonneg(field: str, value: Any, lo: float = 0, hi: float = 10000) -> float:
     try:
         v = float(value)
@@ -125,6 +131,13 @@ CSV_HEADER_ALIASES = {
     "item": "item", "name": "item", "food": "item", "food_name": "item", "description": "item",
     "kcal": "kcal", "calories": "kcal", "calorie": "kcal", "cal": "kcal", "kcals": "kcal",
     "energy": "kcal", "energy_kcal": "kcal",
+    # calories before the margin
+    "base_kcal": "kcal_base", "kcal_base": "kcal_base", "raw_kcal": "kcal_base", "kcal_raw": "kcal_base",
+    "base_calories": "kcal_base", "calories_base": "kcal_base", "listed_kcal": "kcal_base",
+    # calories that already include the margin
+    "kcal_with_margin": "kcal_padded", "padded_kcal": "kcal_padded", "kcal_padded": "kcal_padded",
+    "counted_kcal": "kcal_padded", "kcal_counted": "kcal_padded", "calories_with_margin": "kcal_padded",
+    "adjusted_kcal": "kcal_padded",
     "protein_g": "protein_g", "protein": "protein_g", "protein_(g)": "protein_g",
     "carb_g": "carb_g", "carbs": "carb_g", "carbs_g": "carb_g", "carbohydrates": "carb_g",
     "carbs_(g)": "carb_g",
@@ -631,7 +644,7 @@ class Tracker:
                 kcal = kcal / (1 + margin / 100)
                 note = f"entered with the +{margin:g}% margin already included; stored without it"
                 assumption = f"{assumption}; {note}" if assumption else note
-            out.append({"name": str(it["name"]), "qty": it.get("qty"), "kcal": _r1(kcal),
+            out.append({"name": str(it["name"]), "qty": it.get("qty"), "kcal": round(kcal, 2),
                         "protein_g": _r1(_nonneg("protein_g", it.get("protein_g") or 0, 0, 1000)),
                         "carb_g": _r1(_nonneg("carb_g", it.get("carb_g") or 0, 0, 2000)),
                         "fat_g": _r1(_nonneg("fat_g", it.get("fat_g") or 0, 0, 1000)),
@@ -661,18 +674,19 @@ class Tracker:
         notes: list[str] = []
         resolved = self._resolve_items(items, notes)
         when = self._resolve_time(eaten_at, meal_type)
-        tot = {k: _r1(sum(i[k] for i in resolved)) for k in ("kcal", "protein_g", "carb_g", "fat_g")}
+        tot = _totals(resolved)
         if not allow_duplicate:
             names = sorted(i["name"].lower() for i in resolved)
             for row in self.conn.execute(
-                    "SELECT id, items, kcal FROM meal_entries WHERE user_id=? AND deleted=0 AND local_date=? "
+                    "SELECT id, items, kcal, eaten_at FROM meal_entries WHERE user_id=? AND deleted=0 AND local_date=? "
                     "AND meal_type=?", (self.user_id, when.date().isoformat(), meal_type)).fetchall():
                 same_names = sorted(i["name"].lower() for i in json.loads(row["items"])) == names
-                if same_names and abs(row["kcal"] - tot["kcal"]) < 0.05:
+                minutes_apart = abs((datetime.fromisoformat(row["eaten_at"]) - when).total_seconds()) / 60
+                if same_names and abs(row["kcal"] - tot["kcal"]) < 0.05 and minutes_apart < 60:
                     raise ValueError(
                         f"looks like a duplicate of entry {row['id']} ({meal_type} on {when.date()}, same items "
-                        f"and {tot['kcal']:g} kcal); nothing was logged. If the user really ate it twice, "
-                        "log again with allow_duplicate=true.")
+                        f"and {tot['kcal']:g} kcal, {round(minutes_apart)} min apart); nothing was logged. If the "
+                        "user really ate it twice, log again with allow_duplicate=true.")
         with self.conn:
             cur = self.conn.execute(
                 "INSERT INTO meal_entries (user_id, eaten_at, local_date, meal_type, raw_text, items, kcal, "
@@ -710,7 +724,7 @@ class Tracker:
             raise ValueError(f"meal_type must be one of {list(MEAL_TYPES)}")
         resolved = self._resolve_items(items) if items is not None else e["items"]
         when = self._resolve_time(eaten_at, mt) if eaten_at else datetime.fromisoformat(e["eaten_at"])
-        tot = {k: _r1(sum(i[k] for i in resolved)) for k in ("kcal", "protein_g", "carb_g", "fat_g")}
+        tot = _totals(resolved)
         with self.conn:
             self.conn.execute(
                 "UPDATE meal_entries SET meal_type=?, items=?, raw_text=?, eaten_at=?, local_date=?, kcal=?, "
@@ -811,7 +825,7 @@ class Tracker:
         margin = self._prefs()["margin_pct"]
         t = self._target_on(day)
         raw = {k: _r1(sum(e[k] for e in entries)) for k in ("kcal", "protein_g", "carb_g", "fat_g")}
-        counted = _r1(raw["kcal"] * (1 + margin / 100))
+        counted = _r1(sum(e["kcal"] for e in entries) * (1 + margin / 100))
         return {
             "date": day.isoformat(),
             "entries": [{"id": e["id"], "meal_type": e["meal_type"], "time": e["eaten_at"][11:16],
@@ -1071,15 +1085,36 @@ class Tracker:
             canon = CSV_HEADER_ALIASES.get(key)
             if canon and canon not in colmap.values():
                 colmap[h] = canon
-        if not {"date", "kcal"} <= set(colmap.values()):
-            raise ValueError("need at least a date column and a calories column (kcal/calories); found "
-                             f"{reader.fieldnames}")
+        found = set(colmap.values())
+        # Prefer calories before the margin; a padded column alone means the margin is already in.
+        cal_col = next((c for c in ("kcal_base", "kcal", "kcal_padded") if c in found), None)
+        if "date" not in found or cal_col is None:
+            raise ValueError("need at least a date column and a calories column (kcal, calories, base_kcal, "
+                             f"...); found {reader.fieldnames}")
         margin = self._prefs()["margin_pct"]
+        notes: list[str] = []
+        if cal_col == "kcal_base":
+            if margin_included:
+                notes.append("Used the base (pre-margin) calorie column, so margin_included was not needed.")
+            margin_included = False
+        elif cal_col == "kcal_padded":
+            margin_included = True
+        empty_rows = 0
         groups: dict[tuple, list[dict]] = {}
         order: list[tuple] = []
         for n, raw in enumerate(reader, start=2):
             row = {colmap[k]: (v or "").strip() for k, v in raw.items() if k in colmap}
+            row["kcal"] = row.get(cal_col, "")
             if not row.get("date") and not row.get("kcal"):
+                continue
+            # Note rows (no calories and no macros) are not food.
+            def _zero(v):
+                try:
+                    return float(v or 0) == 0
+                except ValueError:
+                    return False
+            if all(_zero(row.get(k)) for k in ("kcal", "protein_g", "carb_g", "fat_g")):
+                empty_rows += 1
                 continue
             d = _parse_any_date(row.get("date", ""), n)
             meal, meal_note = _normalize_meal(row.get("meal_type", ""))
@@ -1090,7 +1125,6 @@ class Tracker:
                 order.append(key)
             groups[key].append({**row, "_date": d, "_meal": meal, "_meal_note": meal_note, "_line": n})
         imported = skipped = 0
-        notes: list[str] = []
         for key in sorted(order, key=lambda k: (k[0], groups[k][0].get("time", ""))):
             rows = groups[key]
             first = rows[0]
@@ -1113,7 +1147,7 @@ class Tracker:
                 t = DEFAULT_MEAL_TIME[first["_meal"]]
             when = self._resolve_time(f"{first['_date'].isoformat()}T{_parse_hhmm(t)}", first["_meal"])
             resolved = self._resolve_items(items)
-            total = _r1(sum(i["kcal"] for i in resolved))
+            total = round(sum(i["kcal"] for i in resolved), 2)
             dup = self.conn.execute(
                 "SELECT 1 FROM meal_entries WHERE user_id=? AND deleted=0 AND local_date=? AND meal_type=? "
                 "AND substr(eaten_at, 12, 5)=? AND abs(kcal-?)<0.05",
@@ -1125,12 +1159,16 @@ class Tracker:
             self.log_meal(first["_meal"], resolved, first.get("raw_text") or None, when.isoformat(),
                           "import", allow_duplicate=True)
             imported += 1
+        if empty_rows:
+            notes.append(f"{empty_rows} row(s) with no calories or macros (notes) were skipped.")
         if margin_included and margin:
             notes.append(f"Calories were stored without the +{margin:g}% margin (it was already included).")
         elif margin:
             notes.append(f"If these calories already included a +{margin:g}% margin, delete and re-import with "
                          "margin_included, or the margin is applied twice.")
         return _resp({"imported_entries": imported, "skipped_duplicates": skipped,
+                       "skipped_empty_rows": empty_rows, "calorie_column": cal_col,
+                       "margin_included": bool(margin_included and margin),
                        "columns_used": {k: v for k, v in colmap.items()}},
                      [f"Tell the user: {imported} meal(s) imported, {skipped} already present."] + notes)
 

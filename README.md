@@ -152,9 +152,10 @@ Phase 2.
 | `log_meal` | Log a meal (items with kcal and macros, or saved foods) and get today's totals |
 | `edit_entry` | Fix or delete a logged meal |
 | `food_library` | Save, find, delete home recipes and staples |
+| `log_body` | Log a weigh-in and/or activity from a watch screenshot (observation only; never changes the calorie budget) |
 | `get_status` | Today, one day, or a date-range review |
 | `export_csv` | Item-level or daily CSV, any date range |
-| `import_csv` | CLI only: import a meal log CSV (this program's or another, with date and calories columns); duplicates skipped |
+| `import_csv` | CLI only: import a meal log CSV (this program's or another: needs a date and a calories column such as `kcal`, `calories`, `base_kcal`); note rows and duplicates skipped |
 
 Every response is `{data, guidance, next}`. The rules live in
 `calorie_agent/rules.py`; the MCP server sends them as its instructions and

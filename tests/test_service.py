@@ -388,6 +388,8 @@ def test_duplicate_meal_refused_unless_allowed(t):
     first = t.log_meal("lunch", meal, eaten_at="2026-12-16")["data"]["entry"]["id"]
     with pytest.raises(ValueError, match=f"duplicate of entry {first}"):
         t.log_meal("lunch", meal, eaten_at="2026-12-16")
+    with pytest.raises(ValueError, match="duplicate"):          # 40 min later: still a re-send
+        t.log_meal("lunch", meal, eaten_at="2026-12-16T13:10")
     assert t.get_status(date_="2026-12-16")["data"]["raw"]["kcal"] == 800
     t.log_meal("lunch", meal, eaten_at="2026-12-16", allow_duplicate=True)
     assert t.get_status(date_="2026-12-16")["data"]["raw"]["kcal"] == 1600
@@ -480,3 +482,35 @@ def test_old_database_is_migrated(tmp_path, clock):
     assert tr._profile()["weight_kg"] == 95 and tr._profile()["activity_step_down"] == 1
     tr2 = Tracker(connect(tmp_path / "fresh.db"), clock=clock)
     tr2.setup({"kcal": 2000, "protein_g": 150, "timezone": "UTC"})   # nullable stats work
+
+
+def test_same_snack_hours_apart_is_not_a_duplicate(t):
+    bar = [{"name": "protein bar", "kcal": 200, "protein_g": 20}]
+    t.log_meal("snack", bar, eaten_at="2026-12-16T10:00")
+    t.log_meal("snack", bar, eaten_at="2026-12-16T15:30")
+    assert t.get_status(date_="2026-12-16")["data"]["raw"]["kcal"] == 400
+
+
+def test_import_base_kcal_column_and_note_rows(t):
+    log = ("date,meal,item,base_kcal,kcal_with_margin,protein_g\n"
+           "2026-12-15,lunch,bowl,1000,1100,50\n"
+           "2026-12-15,snack,NOTE: travel day,0,0,0\n"
+           "2026-12-15,dinner,steak,700,770,60\n")
+    d = t.import_csv(log)["data"]
+    assert (d["imported_entries"], d["skipped_empty_rows"], d["calorie_column"]) == (2, 1, "kcal_base")
+    day = t.get_status(date_="2026-12-15")["data"]
+    assert day["meals_logged"] == ["lunch", "dinner"]
+    assert day["kcal_counted"] == 1870.0
+
+
+def test_import_padded_column_alone_means_margin_included(t):
+    d = t.import_csv("date,meal,item,kcal_with_margin\n2026-12-15,lunch,bowl,1100\n")["data"]
+    assert d["margin_included"] is True
+    assert t.get_status(date_="2026-12-15")["data"]["kcal_counted"] == 1100.0
+
+
+def test_margin_included_round_trip_has_no_drift(t):
+    values = [671, 825, 660, 176, 333, 47]
+    rows = "".join(f"2026-12-15,snack,item{i},{v},{i}:00\n" for i, v in enumerate(values, start=10))
+    t.import_csv("date,meal,item,calories,time\n" + rows, margin_included=True)
+    assert t.get_status(date_="2026-12-15")["data"]["kcal_counted"] == float(sum(values))

@@ -20,8 +20,8 @@ Logging
 
 - Item fields are exactly name, qty, kcal, protein_g, carb_g, fat_g, source,
   assumption (or food + servings). Calories are before the margin; if you
-  only have a padded number, set margin_included. A repeated identical meal
-  is refused as a duplicate; set allow_duplicate only if it was really eaten
+  only have a padded number, set margin_included. The same meal again within an
+  hour is refused as a duplicate; set allow_duplicate only if it was really eaten
   twice.
 
 Setup

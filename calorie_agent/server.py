@@ -160,8 +160,8 @@ def build_server(tracker: Tracker) -> MCPServer:
         raw_text: the user's own words. eaten_at: omit for now, or
         "YYYY-MM-DD" (e.g. yesterday), or an ISO datetime. agent_name: your
         name, e.g. "Grok". Returns the entry and today's totals.
-        The same meal (same day, meal type, items and calories) is refused
-        as a duplicate unless allow_duplicate=true (it really was eaten twice)."""
+        The same meal (same meal type, items and calories) within an hour is
+        refused as a duplicate unless allow_duplicate=true (it really was eaten twice)."""
         return _run(tracker.log_meal, meal_type, _items(items), raw_text, eaten_at, agent_name,
                     allow_duplicate)
 
